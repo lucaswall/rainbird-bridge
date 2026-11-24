@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "rainbird-bridge"
+version = "0.1.0"
+description = "The only connection to a Rain Bird ESP-RZXe garden controller: local API, site, MQTT for Home Assistant"
+requires-python = ">=3.13"
+# pyrainbird is the controller's local protocol (encrypted /stick requests); pinned to the
+# version whose LCR schedule commands this code was verified against on the real controller.
+# aiohttp serves the site and API (pyrainbird already needs it). paho-mqtt feeds Home Assistant.
+dependencies = ["pyrainbird==6.6.0", "aiohttp>=3.13", "paho-mqtt==2.1.0"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.6", "playwright==1.61.0"]  # the version whose Chromium build is cached on this host
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+rainbird_bridge = ["page.html"]
+
+[tool.ruff]
+line-length = 180
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E701", "E702"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501", "B011", "B023"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src", "tests"]
+testpaths = ["tests"]

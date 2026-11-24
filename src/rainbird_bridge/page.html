@@ -1,0 +1,651 @@
+<!doctype html>
+<!-- The bridge's status, explanation, setup and debug page. Self-contained (no CDN): it is opened
+from a phone in the garden. Every value from the bridge or the automation is placed with
+textContent or SVG attributes, never innerHTML. Times are shown in the garden's timezone. -->
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Garden sprinklers</title>
+<style>
+:root{--bg:#0e1116;--card:#171c24;--card2:#1c222c;--line:#262d38;--fg:#e6eaf0;--dim:#8b95a5;--faint:#5c6574;
+--ok:#3ddc84;--warn:#f0b429;--bad:#ff6b6b;--acc:#4f8cff;--water:#4fc3f7;--et:#e07a5f;
+--z1:#7aa2ff;--z2:#2ec4b6;--z3:#b48cff;--r:12px}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+-webkit-font-smoothing:antialiased;padding:0 0 env(safe-area-inset-bottom)}
+main{max-width:820px;margin:0 auto;padding:0 14px 40px}
+.num{font-variant-numeric:tabular-nums}
+header{max-width:820px;margin:0 auto;padding:16px 14px 6px}
+.title{display:flex;align-items:baseline;gap:10px}
+.title h1{font-size:13px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);margin:0;font-weight:600}
+.title .clock{margin-left:auto;color:var(--dim);font-size:13px}
+.pills{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.pill{display:inline-flex;align-items:center;gap:6px;background:var(--card);border:1px solid var(--line);border-radius:999px;
+padding:3px 10px 3px 8px;font-size:12.5px;color:var(--dim);white-space:nowrap}
+.pill b{color:var(--fg);font-weight:500}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--faint);flex:none}
+.dot.ok{background:var(--ok)}.dot.warn{background:var(--warn)}.dot.bad{background:var(--bad)}
+.dot.live{background:var(--water);box-shadow:0 0 0 0 rgba(79,195,247,.6);animation:pulse 1.6s infinite}
+@keyframes pulse{0%{box-shadow:0 0 0 0 rgba(79,195,247,.55)}70%{box-shadow:0 0 0 10px rgba(79,195,247,0)}100%{box-shadow:0 0 0 0 rgba(79,195,247,0)}}
+nav{position:sticky;top:0;z-index:5;background:linear-gradient(var(--bg) 70%,rgba(14,17,22,0));padding:8px 0 10px}
+nav .chips{max-width:820px;margin:0 auto;padding:0 14px;display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}
+nav .chips::-webkit-scrollbar{display:none}
+nav a{color:var(--dim);text-decoration:none;font-size:13px;padding:5px 11px;border-radius:999px;border:1px solid var(--line);
+background:var(--card);white-space:nowrap}
+nav a:active,nav a.on{color:var(--fg);border-color:var(--acc)}
+section.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 16px;margin:0 0 14px}
+h2{font-size:12px;letter-spacing:.13em;text-transform:uppercase;color:var(--dim);margin:0 0 12px;font-weight:600;
+display:flex;align-items:center;gap:8px}
+h2 .aside{margin-left:auto;letter-spacing:0;text-transform:none;font-weight:400;font-size:12px}
+h3{font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--faint);margin:16px 0 8px;font-weight:600}
+p{margin:0 0 8px}
+.dim{color:var(--dim)}.faint{color:var(--faint)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
+small{font-size:12px}
+button{background:var(--line);color:var(--fg);border:1px solid transparent;border-radius:9px;padding:7px 13px;font:inherit;
+font-size:13.5px;cursor:pointer;touch-action:manipulation}
+button:hover{border-color:#36404e}button:active{background:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+button.primary{background:var(--acc);color:#fff}
+button.danger{background:transparent;border-color:rgba(255,107,107,.55);color:var(--bad)}
+button.ghost{background:transparent;border-color:var(--line);color:var(--dim)}
+button.sm{padding:4px 9px;font-size:12.5px;border-radius:7px}
+input,select,textarea{background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit;font-size:14px}
+input:focus,select:focus,textarea:focus{outline:none;border-color:var(--acc)}
+input[type=number]{width:82px}
+.msg{min-height:1.3em;font-size:13px;color:var(--dim);margin:8px 0 0}
+.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}.msg.warn{color:var(--warn)}
+.banner{border-radius:10px;padding:9px 12px;margin:0 0 12px;font-size:14px;display:flex;gap:10px;align-items:flex-start}
+.banner.warn{background:rgba(240,180,41,.09);border:1px solid rgba(240,180,41,.35)}
+.banner.bad{background:rgba(255,107,107,.08);border:1px solid rgba(255,107,107,.35)}
+.banner.info{background:rgba(79,140,255,.08);border:1px solid rgba(79,140,255,.3)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:0 18px}
+.grid>div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid var(--line);padding:6px 0;min-width:0}
+.grid>div span{color:var(--dim);flex:none}
+.grid>div b{font-weight:500;text-align:right;overflow-wrap:anywhere}
+.hero{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:end;margin-bottom:14px}
+.hero .state{font-size:26px;font-weight:600;letter-spacing:-.01em;display:flex;align-items:center;gap:10px;line-height:1.15}
+.hero .state .dot{width:12px;height:12px}
+.hero .sub{color:var(--dim);font-size:13.5px;margin-top:4px}
+.hero .next{text-align:right}
+.hero .next .k{font-size:11.5px;letter-spacing:.12em;text-transform:uppercase;color:var(--dim)}
+.hero .next .v{font-size:22px;font-weight:600}
+.hero .next .w{color:var(--dim);font-size:13px}
+.meter{margin:4px 0 16px}
+.meter .bar{position:relative;height:14px;border-radius:7px;background:var(--bg);border:1px solid var(--line);overflow:visible}
+.meter .fill{position:absolute;left:0;top:0;bottom:0;border-radius:7px;transition:width .6s}
+.meter .mark{position:absolute;top:-5px;bottom:-5px;width:2px;background:var(--fg);opacity:.75;border-radius:1px}
+.meter .mark.refill{opacity:.35}
+.meter .legend{display:flex;justify-content:space-between;font-size:12px;color:var(--dim);margin-top:7px;gap:10px}
+.meter .head{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:6px}
+.meter .head b{font-size:15px;font-weight:600}
+.zones{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.zone{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0}
+.zone.on{border-color:var(--water);box-shadow:inset 0 0 0 1px rgba(79,195,247,.35)}
+.zone .zn{display:flex;align-items:center;gap:7px;font-weight:600}
+.zone .sw{width:10px;height:10px;border-radius:3px;flex:none}
+.zone .st{font-size:12.5px;color:var(--dim)}
+.zone .ctl{display:flex;gap:6px;align-items:center}
+.zone .ctl input{width:54px;padding:5px 6px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.row.split{justify-content:space-between}
+.stepper{display:inline-flex;align-items:center;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.stepper button{border-radius:0;background:var(--card2);padding:6px 12px}
+.stepper span{min-width:64px;text-align:center;font-size:14px}
+.week{display:grid;grid-template-columns:repeat(7,1fr);gap:6px}
+.day{background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:8px 6px;text-align:center;min-width:0;position:relative}
+.day.today{border-color:var(--acc)}
+.day.past{opacity:.62}
+.day .dn{font-size:11.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.day .dd{font-size:15px;font-weight:600;margin:1px 0 5px}
+.day .ic{height:26px;display:flex;align-items:center;justify-content:center}
+.day .tag{font-size:11px;line-height:1.25;color:var(--dim);margin-top:4px;min-height:2.5em}
+.day .rain{font-size:11.5px;color:var(--water);white-space:nowrap}
+.day .prob{font-size:10.5px;color:var(--dim)}
+.day .et{font-size:11px;color:var(--et);white-space:nowrap}
+.day.water{background:linear-gradient(180deg,rgba(79,195,247,.10),var(--card2) 60%)}
+.timeline{width:100%;display:block;margin-top:6px}
+.timeline text{font:11.5px system-ui,sans-serif;fill:var(--dim)}
+.tl-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12.5px;color:var(--dim);margin-top:6px}
+.tl-legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th{font-weight:500;color:var(--dim);text-align:left;font-size:12px;padding:6px 6px;border-bottom:1px solid var(--line)}
+td{padding:7px 6px;border-bottom:1px solid var(--line);vertical-align:top}
+td.r,th.r{text-align:right;white-space:nowrap}
+tr.chosen td{background:rgba(79,140,255,.08)}
+tr.chosen td:first-child{box-shadow:inset 3px 0 0 var(--acc)}
+.scroll{overflow-x:auto}
+.badge{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:999px;border:1px solid var(--line);color:var(--dim);white-space:nowrap}
+.badge.acc{border-color:rgba(79,140,255,.5);color:#9bbcff}.badge.warn{border-color:rgba(240,180,41,.5);color:var(--warn)}
+.badge.ok{border-color:rgba(61,220,132,.45);color:var(--ok)}.badge.bad{border-color:rgba(255,107,107,.5);color:var(--bad)}
+blockquote{margin:0 0 12px;padding:10px 14px;border-left:3px solid var(--acc);background:rgba(79,140,255,.06);border-radius:0 10px 10px 0;
+font-size:15px;line-height:1.5}
+.chart{width:100%;display:block}
+.chart text{font:11px system-ui,sans-serif;fill:var(--dim)}
+.legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--dim);margin:6px 0 0}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;vertical-align:-1px}
+.fieldset{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 10px}
+.fieldset .fs-h{font-size:12.5px;font-weight:600;margin-bottom:2px}
+.fieldset .fs-b{font-size:12px;color:var(--faint);margin-bottom:8px}
+.fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:6px 14px}
+.field{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:3px 0}
+.field label{font-size:13px;color:var(--dim)}
+.field.changed input{border-color:var(--warn)}
+.dayset{display:inline-flex;gap:3px}
+.dayset button{width:28px;padding:4px 0;font-size:12px;background:var(--bg);border:1px solid var(--line);color:var(--dim)}
+.dayset button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.sched-row{display:grid;grid-template-columns:70px 1fr;gap:6px 10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line)}
+.sched-row .zn{font-weight:600;display:flex;align-items:center;gap:6px}
+.sched-row .inputs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.sched-row input.starts{width:190px}
+.diff{font:12.5px/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;margin-top:8px;white-space:pre-wrap}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;max-height:420px;overflow:auto;
+background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+pre .w{color:var(--warn)}pre .e{color:var(--bad)}pre .t{color:var(--faint)}
+details{border-top:1px solid var(--line);padding:8px 0}
+details:first-of-type{border-top:0}
+summary{cursor:pointer;font-size:13px;color:var(--fg);list-style:none;display:flex;align-items:center;gap:8px}
+summary::-webkit-details-marker{display:none}
+summary::before{content:"›";color:var(--dim);display:inline-block;transition:transform .15s;width:10px}
+details[open] summary::before{transform:rotate(90deg)}
+details>div{margin-top:10px}
+.tabs{display:inline-flex;border:1px solid var(--line);border-radius:9px;overflow:hidden}
+.tabs button{border-radius:0;background:transparent;color:var(--dim);padding:5px 11px}
+.tabs button.on{background:var(--line);color:var(--fg)}
+.msgbox{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:0 0 8px;background:var(--card2)}
+.msgbox .when{font-size:12px;color:var(--dim);margin-bottom:4px;display:flex;gap:8px}
+.msgbox .text{white-space:pre-wrap;font-size:14px}
+.empty{color:var(--faint);font-size:13.5px;padding:4px 0}
+.note{font-size:12px;color:var(--faint);margin-top:8px}
+dialog{background:var(--card);color:var(--fg);border:1px solid var(--line);border-radius:14px;padding:18px;max-width:420px;width:calc(100% - 32px)}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+dialog h4{margin:0 0 8px;font-size:16px}
+dialog .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:14px}
+@media (max-width:560px){
+ .hero{grid-template-columns:1fr}.hero .next{text-align:left}
+ .zones{grid-template-columns:1fr}
+ .zone{flex-direction:row;align-items:center;justify-content:space-between}
+ .week{grid-template-columns:repeat(7,76px);overflow-x:auto;scroll-snap-type:x mandatory;padding:10px 2px 4px;margin:-10px -2px 0}
+ .day{scroll-snap-align:start}
+ td,th{padding:6px 4px}
+}
+</style></head><body>
+<header>
+ <div class="title"><h1>Garden sprinklers</h1><span class="clock num" id="clock">—</span></div>
+ <div class="pills" id="pills"></div>
+</header>
+<nav><div class="chips" id="nav">
+ <a href="#now">Now</a><a href="#week">Week</a><a href="#why">Why</a><a href="#water">Water</a>
+ <a href="#setup">Setup</a><a href="#messages">Messages</a><a href="#debug">Debug</a><a href="#log">Log</a>
+</div></nav>
+<main>
+<section class="card" id="now"><h2>Now <span class="aside" id="now-aside"></span></h2>
+ <div id="banners"></div>
+ <div class="hero">
+  <div><div class="state" id="state"><span class="dot"></span><span>Connecting…</span></div><div class="sub" id="state-sub"></div></div>
+  <div class="next"><div class="k">Next watering</div><div class="v num" id="next-v">—</div><div class="w" id="next-w"></div></div>
+ </div>
+ <div class="meter" id="meter"></div>
+ <div class="zones" id="zones"></div>
+ <div class="row split" style="margin-top:12px">
+  <div class="row"><span class="dim" style="font-size:13px">Rain delay</span>
+   <div class="stepper"><button id="rd-minus" aria-label="fewer days">−</button><span class="num" id="rd-val">—</span><button id="rd-plus" aria-label="more days">+</button></div>
+   <button id="rd-set" class="sm">Set</button></div>
+  <button class="danger" id="stop">Stop all zones</button>
+ </div>
+ <p class="msg" id="now-msg"></p>
+</section>
+
+<section class="card" id="week"><h2>This week <span class="aside" id="week-aside"></span></h2>
+ <div class="week" id="weekstrip"></div>
+ <h3>The morning, minute by minute</h3>
+ <svg class="timeline" id="timeline" role="img" aria-label="Watering timeline"></svg>
+ <div class="tl-legend" id="tl-legend"></div>
+ <h3>On the controller now</h3>
+ <div class="scroll"><table id="sched-table"></table></div>
+ <p class="note" id="sched-note"></p>
+</section>
+
+<section class="card" id="why"><h2>Why this schedule <span class="aside" id="why-aside"></span></h2>
+ <div id="why-body"><p class="empty">Loading…</p></div>
+</section>
+
+<section class="card" id="daily"><h2>This morning's rain check <span class="aside" id="daily-aside"></span></h2>
+ <div id="daily-body"><p class="empty">Loading…</p></div>
+</section>
+
+<section class="card" id="water"><h2>Water balance <span class="aside" id="water-aside"></span></h2>
+ <svg class="chart" id="deficit-chart" role="img" aria-label="Lawn water deficit over time"></svg>
+ <div class="legend"><span><i style="background:var(--et)"></i>Deficit (mm short of full)</span><span><i style="background:var(--warn)"></i>Waters at this level</span></div>
+ <h3>Evaporation and rain per day</h3>
+ <svg class="chart" id="wx-chart" role="img" aria-label="Evaporation and rain per day"></svg>
+ <div class="legend"><span><i style="background:var(--et)"></i>Evaporation (ET0)</span><span><i style="background:var(--water)"></i>Rain</span><span><i style="background:repeating-linear-gradient(45deg,#4fc3f7 0 2px,transparent 2px 4px)"></i>Forecast</span></div>
+ <p class="note">Past days are weather-model estimates for this area, not a rain gauge. Watering is estimated from programmed minutes; there is no flow meter.</p>
+</section>
+
+<section class="card" id="setup"><h2>Setup</h2>
+ <h3 style="margin-top:0">Automation</h3>
+ <div id="auto-setup"></div>
+ <h3>Policy</h3>
+ <div id="policy"></div>
+ <h3>Schedule by hand</h3>
+ <div id="manual"></div>
+ <h3>Controller clock</h3>
+ <div id="clock-setup"></div>
+ <h3>Controller</h3>
+ <div class="grid" id="controller-info"></div>
+ <div class="row" style="margin-top:10px"><button class="sm" id="refresh">Read controller again</button></div>
+ <p class="msg" id="setup-msg"></p>
+</section>
+
+<section class="card" id="messages"><h2>Messages to Lucas <span class="aside dim">Telegram, newest first</span></h2>
+ <div id="msgs"></div>
+</section>
+
+<section class="card" id="debug"><h2>Debug <span class="aside" id="debug-aside"></span></h2>
+ <details id="dbg-bridge" open><summary>Bridge and controller</summary><div><div class="grid" id="dbg-health"></div></div></details>
+ <details id="dbg-events"><summary>Recent events</summary><div class="scroll" id="dbg-ev"></div></details>
+ <details id="dbg-faults"><summary>Automation faults and last run</summary><div id="dbg-auto"></div></details>
+ <details id="dbg-snaps"><summary>Pre-change snapshots</summary><div class="scroll" id="dbg-snap"></div></details>
+ <details id="dbg-raw"><summary>Raw controller reads</summary><div><pre id="dbg-cache"></pre></div></details>
+ <details id="dbg-state"><summary>Automation state (raw)</summary><div><pre id="dbg-astate"></pre></div></details>
+ <details id="dbg-config"><summary>Configuration</summary><div><div class="grid" id="dbg-cfg"></div></div></details>
+</section>
+
+<section class="card" id="log"><h2>Log
+ <span class="aside row"><span class="tabs" id="log-tabs"><button data-s="bridge" class="on">Bridge</button><button data-s="automation">Automation</button><button data-s="client">Client</button></span></span></h2>
+ <div class="row split" style="margin-bottom:8px">
+  <div class="row"><input id="log-filter" placeholder="Filter…" style="width:180px"><label class="dim" style="font-size:13px"><input type="checkbox" id="log-warn"> warnings only</label></div>
+  <label class="dim" style="font-size:13px"><input type="checkbox" id="log-follow" checked> follow</label></div>
+ <pre id="log-pre" style="max-height:520px"></pre>
+ <p class="note" id="log-note"></p>
+</section>
+</main>
+
+<dialog id="confirm"><h4 id="cf-title"></h4><p class="dim" id="cf-body" style="margin:0"></p><div id="cf-extra"></div>
+ <div class="actions"><button class="ghost" id="cf-no">Cancel</button><button class="primary" id="cf-yes">Confirm</button></div></dialog>
+
+<script>
+"use strict";
+const TZ="America/Argentina/Buenos_Aires";
+const ZONES={1:{name:"Back",c:"var(--z1)",hex:"#7aa2ff"},2:{name:"Front",c:"var(--z2)",hex:"#2ec4b6"},3:{name:"Side",c:"var(--z3)",hex:"#b48cff"}};
+const ORDER=[1,3,2];
+const DAYS=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+const DAYS_LONG=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+const $=id=>document.getElementById(id);
+const SVGNS="http://www.w3.org/2000/svg";
+function h(tag,attrs,...kids){const e=document.createElement(tag);for(const[k,v]of Object.entries(attrs||{})){if(v===undefined||v===null||v===false)continue;
+ if(k==="class")e.className=v;else if(k==="style")e.style.cssText=v;else if(k.startsWith("on"))e.addEventListener(k.slice(2),v);else if(k==="text")e.textContent=v;else e.setAttribute(k,v===true?"":v)}
+ for(const c of kids.flat()){if(c===null||c===undefined||c===false)continue;e.append(c instanceof Node?c:document.createTextNode(String(c)))}return e}
+function s(tag,attrs,...kids){const e=document.createElementNS(SVGNS,tag);for(const[k,v]of Object.entries(attrs||{}))if(v!==undefined&&v!==null)e.setAttribute(k,v);
+ for(const c of kids.flat()){if(c===null||c===undefined)continue;e.append(c instanceof Node?c:document.createTextNode(String(c)))}return e}
+const grid=(node,items)=>node.replaceChildren(...items.filter(Boolean).map(([k,v,cls])=>h("div",{},h("span",{},k),h("b",{class:cls||null},v===null||v===undefined||v===""?"—":String(v)))));
+const fmt=(d,o)=>new Intl.DateTimeFormat("en-GB",{timeZone:TZ,...o}).format(d);
+const hm=d=>fmt(d,{hour:"2-digit",minute:"2-digit",hour12:false});
+const dayLabel=d=>fmt(d,{weekday:"short",day:"numeric",month:"short"});
+const when=iso=>{if(!iso)return"—";const d=new Date(iso);const today=localDate(new Date());return(localDate(d)===today?"today ":dayLabel(d)+" ")+hm(d)};
+const localDate=d=>fmt(d,{year:"numeric",month:"2-digit",day:"2-digit"}).split("/").reverse().join("-");
+const ago=iso=>{if(!iso)return"never";const s=Math.max(0,(Date.now()-new Date(iso))/1000);if(s<90)return Math.round(s)+" s ago";if(s<5400)return Math.round(s/60)+" min ago";if(s<172800)return Math.round(s/3600)+" h ago";return Math.round(s/86400)+" days ago"};
+const span=ms=>{const m=Math.max(0,Math.round(ms/60000)),d=Math.floor(m/1440),hh=Math.floor(m%1440/60),mm=m%60;return(d?d+" d ":"")+(d||hh?hh+" h ":"")+mm+" min"};
+const mm=v=>v===null||v===undefined?"—":(Math.round(v*10)/10).toFixed(1)+" mm";
+const toMin=t=>{const[a,b]=t.split(":").map(Number);return a*60+b};
+const clockOf=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
+const weekday=dateStr=>new Date(dateStr+"T12:00:00Z").getUTCDay();
+function planName(days,cycles,duration){if(!days||!days.length)return"No watering";const d=days.map(x=>typeof x==="number"?DAYS[x]:x.slice(0,3)).join(" + ");return d+" · "+(cycles>1?cycles+" × "+duration+" min":duration+" min")}
+
+function fit(svg,height){const w=Math.max(300,Math.round(svg.getBoundingClientRect().width||svg.parentNode.getBoundingClientRect().width||600));
+ svg.setAttribute("viewBox","0 0 "+w+" "+height);svg.setAttribute("height",height);svg.replaceChildren();return w}
+let LIVE=null,GARDEN=null,DEBUG=null,delayDraft=null,policyDraft={},manualDraft=null,logSource="bridge";
+
+async function getJSON(url){const r=await fetch(url,{cache:"no-store",signal:AbortSignal.timeout?AbortSignal.timeout(15000):undefined});if(!r.ok)throw new Error(r.status);return r.json()}
+async function post(url,body,msgEl,timeoutMs){
+ const m=msgEl?$(msgEl):null;if(m){m.textContent="Working…";m.className="msg"}
+ try{const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body||{}),
+  signal:AbortSignal.timeout?AbortSignal.timeout(timeoutMs||30000):undefined});const j=await r.json().catch(()=>({ok:false,message:"HTTP "+r.status}));
+  if(m){m.textContent=(j.message||"")+(j.error&&typeof j.error==="string"?" — "+j.error.split("\n").slice(-1)[0]:"");m.className="msg "+(j.ok?"ok":"bad")}
+  setTimeout(()=>{refreshLive();refreshGarden()},1200);return j}
+ catch(e){if(m){m.textContent="No answer from the bridge. The action may still be running; check the log.";m.className="msg warn"}return{ok:false}}}
+function confirmBox(title,body,extra){return new Promise(res=>{const d=$("confirm");$("cf-title").textContent=title;$("cf-body").textContent=body;
+ $("cf-extra").replaceChildren(...(extra?[extra]:[]));const done=v=>{d.close();res(v)};$("cf-yes").onclick=()=>done(true);$("cf-no").onclick=()=>done(false);d.showModal()})}
+
+/* ---------- header pills ---------- */
+function renderPills(){
+ const p=$("pills");if(!LIVE){p.replaceChildren(h("span",{class:"pill"},h("span",{class:"dot bad"}),"bridge not answering"));return}
+ const hl=LIVE.health,c=hl.controller,a=LIVE.automation,clk=LIVE.clock&&LIVE.clock.value;
+ const pills=[];
+ pills.push(h("span",{class:"pill"},h("span",{class:"dot "+(c.reachable?"ok":c.connected?"warn":"bad")}),"Controller ",h("b",{},c.reachable?"online":c.connected?"not answering":"connecting")));
+ pills.push(h("span",{class:"pill"},h("span",{class:"dot "+(hl.mqtt.connected?"ok":"bad")}),"Home Assistant ",h("b",{},hl.mqtt.connected?"linked":"no broker")));
+ if(a){const faults=Object.keys(a.faults||{}).length;pills.push(h("span",{class:"pill"},h("span",{class:"dot "+(a.mode!=="live"?"warn":faults?"warn":"ok")}),"Automation ",h("b",{},a.mode==="live"?(faults?faults+" fault"+(faults>1?"s":""):"live"):"paused")))}
+ if(clk&&clk.drift_seconds_bounds){const b=clk.drift_seconds_bounds;pills.push(h("span",{class:"pill"},h("span",{class:"dot "+(clk.status==="healthy"?"ok":"warn")}),"Clock ",h("b",{class:"num"},(b[0]>=0?"+":"")+Math.round((b[0]+b[1])/2)+" s")))}
+ if(LIVE.busy)pills.push(h("span",{class:"pill"},h("span",{class:"dot live"}),h("b",{},LIVE.busy+"…")));
+ p.replaceChildren(...pills)}
+
+/* ---------- next watering from the programs actually on the controller ---------- */
+function runsOn(sched,dateStr){const wd=weekday(dateStr),out=[];for(const z of ORDER){const r=sched&&sched[String(z)];if(!r||!r.starts||!r.starts.length)continue;
+ if(r.frequency==="custom"&&!r.days.includes(wd))continue;for(const st of r.starts)out.push({zone:z,start:toMin(st),end:toMin(st)+r.duration,dur:r.duration})}
+ return out.sort((a,b)=>a.start-b.start)}
+function addDays(dateStr,n){const d=new Date(dateStr+"T12:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
+function nextWatering(){
+ const sched=LIVE&&LIVE.schedules&&LIVE.schedules.value;if(!sched)return null;
+ const now=new Date(),today=localDate(now),nowMin=toMin(hm(now)),delay=(LIVE.live&&LIVE.live.delay)||0;
+ for(let i=0;i<15;i++){const d=addDays(today,i);if(i<delay)continue;for(const r of runsOn(sched,d)){if(i===0&&r.start<=nowMin)continue;
+  return{date:d,start:r.start,runs:runsOn(sched,d),at:new Date(d+"T"+clockOf(r.start)+":00-03:00")}}}
+ return null}
+
+/* ---------- Now ---------- */
+function renderNow(){
+ if(!LIVE)return;const live=LIVE.live||{},a=LIVE.automation,est=a&&a.estimate;
+ const active=(live.active||[]).filter(z=>ZONES[z]);
+ const st=$("state");st.replaceChildren(h("span",{class:"dot "+(active.length?"live":LIVE.health.controller.reachable?"ok":"bad")}),
+  h("span",{},active.length?"Watering · "+active.map(z=>ZONES[z].name).join(", "):LIVE.health.controller.reachable?"Idle":"Controller not answering"));
+ $("state-sub").textContent=live.at?"Controller read "+ago(live.at)+(live.sensor?" · rain sensor wet":""):"";
+ const nx=nextWatering();
+ if(nx){$("next-v").textContent=(nx.date===localDate(new Date())?"Today":fmt(nx.at,{weekday:"short",day:"numeric",month:"short"}))+" "+clockOf(nx.start);
+  const last=nx.runs[nx.runs.length-1];$("next-w").textContent="in "+span(nx.at-new Date())+" · until "+clockOf(last.end)}
+ else{$("next-v").textContent="Nothing programmed";$("next-w").textContent=""}
+ const b=[];
+ if(live.delay>0)b.push(h("div",{class:"banner warn"},h("span",{},"☂"),h("div",{},h("b",{},"Rain delay: "+live.delay+" day"+(live.delay>1?"s":"")),
+  h("div",{class:"dim"},"Programmed watering is skipped until the delay counts down to zero at midnight."))));
+ if(a&&a.mode!=="live")b.push(h("div",{class:"banner warn"},h("span",{},"⏸"),h("div",{},h("b",{},"Automation paused"),h("div",{class:"dim"},a.paused_reason||"no reason recorded"))));
+ const faults=a?Object.entries(a.faults||{}):[];
+ for(const[code,f]of faults)if(code!=="review")b.push(h("div",{class:"banner bad"},h("span",{},"!"),h("div",{},h("b",{},"Automation fault: "+code),h("div",{class:"dim"},f.detail+" · since "+when(f.since)))));
+ if(!LIVE.health.controller.reachable)b.push(h("div",{class:"banner bad"},h("span",{},"!"),h("div",{},h("b",{},"The controller is not answering"),
+  h("div",{class:"dim"},(LIVE.health.controller.last_error||"")+" · it keeps watering on its own stored schedule."))));
+ $("banners").replaceChildren(...b);
+ // dryness meter
+ const pol=GARDEN&&GARDEN.policy;const storage=(pol&&pol.storage_mm)||30,trigger=(pol&&pol.trigger_mm)||12,refill=(pol&&pol.refill_mm)||4;
+ if(est&&est.deficit_mm!==undefined){const d=est.deficit_mm,pct=Math.min(100,d/storage*100);const col=d>=storage*.85?"var(--bad)":d>=trigger?"var(--warn)":"var(--ok)";
+  $("meter").replaceChildren(h("div",{class:"head"},h("span",{class:"dim"},"Lawn water"),h("b",{class:"num"},mm(d)+" short of full")),
+   h("div",{class:"bar"},h("div",{class:"fill",style:"width:"+pct+"%;background:"+col}),h("div",{class:"mark refill",style:"left:"+(refill/storage*100)+"%",title:"refill target"}),
+    h("div",{class:"mark",style:"left:"+(trigger/storage*100)+"%",title:"watering needed"})),
+   h("div",{class:"legend"},h("span",{},"Full"),h("span",{},"needs water at "+trigger+" mm"),h("span",{},"Dry ("+storage+" mm)")),
+   h("div",{class:"note",style:"margin-top:4px"},"Estimated "+ago(est.at)+(est.prior?" from the starting assumption (no history yet)":"")+"."))}
+ else $("meter").replaceChildren();
+ // zones
+ const z=$("zones");if(!z.dataset.built){z.dataset.built=1;for(const n of ORDER){const inp=h("input",{type:"number",min:1,max:100,value:5,class:"num","aria-label":ZONES[n].name+" minutes",id:"min-"+n});
+  z.append(h("div",{class:"zone",id:"zone-"+n},h("div",{},h("div",{class:"zn"},h("span",{class:"sw",style:"background:"+ZONES[n].c}),ZONES[n].name),h("div",{class:"st",id:"zst-"+n},"—")),
+   h("div",{class:"ctl"},inp,h("span",{class:"dim",style:"font-size:12px"},"min"),h("button",{class:"sm",onclick:()=>runZone(n)},"Run"))))}}
+ for(const n of ORDER){const on=active.includes(n);$("zone-"+n).classList.toggle("on",on);$("zst-"+n).textContent=on?"Running now":"Idle"}
+ if(delayDraft===null)$("rd-val").textContent=(live.delay??"—")+" days";
+ $("now-aside").textContent=LIVE.now?"updated "+hm(new Date(LIVE.now)):""}
+async function runZone(n){const min=parseInt($("min-"+n).value,10);if(!(min>=1&&min<=100)){$("now-msg").textContent="1–100 minutes";$("now-msg").className="msg bad";return}
+ if(await confirmBox("Run "+ZONES[n].name+" for "+min+" min?","Starts now. Refused if another zone is already running."))post("/site/run",{zone:n,minutes:min},"now-msg")}
+$("stop").onclick=async()=>{if(await confirmBox("Stop all zones?","Stops whatever the controller is running, on every zone."))post("/site/stop",{},"now-msg")};
+const curDelay=()=>delayDraft??((LIVE&&LIVE.live&&LIVE.live.delay)||0);
+$("rd-minus").onclick=()=>{delayDraft=Math.max(0,curDelay()-1);$("rd-val").textContent=delayDraft+" days"};
+$("rd-plus").onclick=()=>{delayDraft=Math.min(14,curDelay()+1);$("rd-val").textContent=delayDraft+" days"};
+$("rd-set").onclick=async()=>{const v=curDelay();if(await confirmBox(v?"Set a "+v+"-day rain delay?":"Clear the rain delay?",v?"Watering is skipped until it counts down at midnight.":"Programmed watering resumes."))
+ {await post("/site/rain-delay",{days:v},"now-msg");delayDraft=null}};
+
+/* ---------- Week ---------- */
+function planWeekStart(){const today=localDate(new Date()),wd=weekday(today);return addDays(today,-((wd+6)%7))}
+function renderWeek(){
+ if(!LIVE)return;const sched=LIVE.schedules&&LIVE.schedules.value,a=LIVE.automation,today=localDate(new Date());
+ const wx={};for(const d of(GARDEN&&GARDEN.weather)||[])wx[d.date]=d;
+ const logd=(GARDEN&&GARDEN.automation&&GARDEN.automation.daily_log)||{},skips=(a&&a.skips)||{},delay=(LIVE.live&&LIVE.live.delay)||0;
+ const start=planWeekStart(),strip=$("weekstrip");strip.replaceChildren();
+ for(let i=0;i<7;i++){const d=addDays(start,i),runs=sched?runsOn(sched,d):[],past=d<today,isToday=d===today;
+  const w=wx[d],L=logd[d];let tag="",cls="day";
+  if(runs.length)cls+=" water";if(past)cls+=" past";if(isToday)cls+=" today";
+  if(L){tag={water:"watered",skipped:"skipped · "+(L.reason||"").replace(/_/g," "),delay_already_active:"delay active",missed:"check missed",paused_manual_change:"paused",paused_seasonal:"paused"}[L.outcome]||L.outcome}
+  else if(skips[d])tag="skipped";
+  else if(!past&&runs.length&&d<addDays(today,delay))tag="rain delay";
+  else if(runs.length)tag=past?"programmed":hm(new Date(d+"T"+clockOf(runs[0].start)+":00-03:00"))+"–"+clockOf(runs[runs.length-1].end);
+  const icon=runs.length?dropIcon(tag.startsWith("skip")||tag==="rain delay"):h("span",{class:"faint"},"·");
+  strip.append(h("div",{class:cls,title:DAYS_LONG[weekday(d)]+" "+d},h("div",{class:"dn"},DAYS[weekday(d)]),isToday?h("div",{style:"position:absolute;top:-8px;left:50%;transform:translateX(-50%);background:var(--acc);color:#fff;font-size:9.5px;letter-spacing:.08em;padding:1px 6px;border-radius:6px;text-transform:uppercase"},"today"):null,h("div",{class:"dd num"},d.slice(8)),
+   h("div",{class:"ic"},icon),w?h("div",{class:"rain num"},w.rain_mm>=0.1?w.rain_mm.toFixed(1)+" mm":"dry"):null,
+   w&&w.rain_mm>=0.1&&w.forecast_hours?h("div",{class:"prob num"},w.probability_pct+"% chance"):null,
+   w?h("div",{class:"et num"},"ET "+w.et0_mm.toFixed(1)):null,h("div",{class:"tag"},tag)))}
+ $("week-aside").textContent=a&&a.plan?(a.plan.days&&a.plan.days.length?"waters "+a.plan.days.map(x=>DAYS[x]).join(" + "):"no watering this week"):"";
+ renderTimeline(sched);renderSchedTable(sched)}
+function dropIcon(off){const svg=s("svg",{width:22,height:22,viewBox:"0 0 24 24"});svg.append(s("path",{d:"M12 2.5C9 7 6 10.2 6 14a6 6 0 0 0 12 0c0-3.8-3-7-6-11.5z",fill:off?"none":"#4fc3f7",stroke:off?"#8b95a5":"none","stroke-width":1.6}));
+ if(off)svg.append(s("path",{d:"M5 4l14 16",stroke:"#8b95a5","stroke-width":1.6}));return svg}
+function renderTimeline(sched){
+ const svg=$("timeline"),VW=fit(svg,156);const pol=GARDEN&&GARDEN.policy;
+ let lo=pol?toMin(pol.earliest_start):240,end=pol?toMin(pol.end_target):358;
+ const all=sched?ORDER.flatMap(z=>{const r=sched[String(z)];return r&&r.starts?r.starts.map(t=>({zone:z,start:toMin(t),dur:r.duration})):[]}):[];
+ for(const r of all){lo=Math.min(lo,Math.floor(r.start/30)*30)}const hi=Math.max(end+12,...all.map(r=>r.start+r.dur+5),lo+60);
+ const L=52,R=VW-6,W=R-L,x=m=>L+(m-lo)/(hi-lo)*W,rowY=i=>18+i*34,every=W<420?60:30;
+ for(let m=Math.ceil(lo/10)*10;m<=hi;m+=10){const major=m%30===0;svg.append(s("line",{x1:x(m),x2:x(m),y1:10,y2:118,stroke:major?"#2c3441":"#1f2630","stroke-width":1}));
+  if(m%every===0)svg.append(s("text",{x:x(m),y:136,"text-anchor":"middle"},clockOf(m)))}
+ ORDER.forEach((z,i)=>{svg.append(s("text",{x:0,y:rowY(i)+18,style:"fill:#e6eaf0"},ZONES[z].name));svg.append(s("rect",{x:L,y:rowY(i)+4,width:W,height:20,rx:5,fill:"#1a2029"}))});
+ svg.append(s("line",{x1:x(end),x2:x(end),y1:6,y2:122,stroke:"#f0b429","stroke-width":1.5,"stroke-dasharray":"4 3"}));
+ svg.append(s("text",{x:x(end)-5,y:152,"text-anchor":"end",style:"fill:#f0b429"},"finish by "+clockOf(end)));
+ if(!all.length){svg.append(s("text",{x:L+W/2,y:70,"text-anchor":"middle"},"No watering programmed"));return}
+ for(const r of all){const i=ORDER.indexOf(r.zone),rect=s("rect",{x:x(r.start),y:rowY(i)+4,width:Math.max(3,x(r.start+r.dur)-x(r.start)),height:20,rx:4,fill:ZONES[r.zone].hex});
+  rect.append(s("title",{},ZONES[r.zone].name+" "+clockOf(r.start)+"–"+clockOf(r.start+r.dur)+" ("+r.dur+" min)"));svg.append(rect);
+  if(x(r.start+r.dur)-x(r.start)>40)svg.append(s("text",{x:x(r.start)+4,y:rowY(i)+18,style:"fill:#0e1116;font-weight:600"},clockOf(r.start)))}
+ const lastEnd=Math.max(...all.map(r=>r.start+r.dur));
+ $("tl-legend").replaceChildren(...ORDER.map(z=>h("span",{},h("i",{style:"background:"+ZONES[z].c}),ZONES[z].name)),
+  h("span",{class:lastEnd<=end?"ok":"bad"},"last run ends "+clockOf(lastEnd)+(lastEnd<=end?" ✓":" — after the finish line")))}
+function renderSchedTable(sched){
+ const t=$("sched-table");t.replaceChildren();if(!sched){t.append(h("tr",{},h("td",{class:"empty"},"No controller read yet")));return}
+ t.append(h("tr",{},h("th",{},"Zone"),h("th",{},"Days"),h("th",{},"Starts"),h("th",{class:"r"},"Each"),h("th",{class:"r"},"Per day")));
+ for(const z of[...ORDER,4]){const r=sched[String(z)];if(!r)continue;const name=ZONES[z]?ZONES[z].name:"Zone 4";
+  const days=!r.starts.length?"—":r.frequency==="custom"?r.days.map(d=>DAYS[d]).join(" "):r.frequency+(r.frequency==="cyclic"?" every "+r.period+" d":"");
+  t.append(h("tr",{class:z===4?"faint":null},h("td",{},ZONES[z]?h("span",{class:"row",style:"gap:6px"},h("span",{class:"sw",style:"display:inline-block;width:9px;height:9px;border-radius:2px;background:"+ZONES[z].c}),name):name+" (disabled)"),
+   h("td",{},days),h("td",{class:"num"},r.starts.join(", ")||"none"),h("td",{class:"r num"},r.starts.length?r.duration+" min":"—"),h("td",{class:"r num"},r.starts.length?r.starts.length*r.duration+" min":"—")))}
+ const sea=LIVE.seasonal&&LIVE.seasonal.value;$("sched-note").textContent="Read from the controller "+ago(LIVE.schedules.at)+(sea!==undefined?" · seasonal adjustment "+sea+"%"+(sea!==100?" (the automation needs 100%)":""):"")+"."}
+
+/* ---------- Why ---------- */
+function renderWhy(){
+ const body=$("why-body"),A=GARDEN&&GARDEN.automation;if(!GARDEN)return;
+ if(!GARDEN.features.automation){body.replaceChildren(h("p",{class:"empty"},"The watering automation is not connected to this bridge."));return}
+ const plan=A&&A.plan;if(!plan){body.replaceChildren(h("p",{class:"empty"},"No weekly plan yet."));return}
+ const rv=plan.review||{},why=plan.why;
+ const badges=[];badges.push(rv.status==="reviewed"?h("span",{class:"badge acc"},"AI reviewed"):h("span",{class:"badge warn"},"Planner pick (AI unavailable)"));
+ if(rv.hold_overridden)badges.push(h("span",{class:"badge warn"},"AI hold overridden"));
+ badges.push(h("span",{class:"badge "+(plan.status==="applied"?"ok":"warn")},plan.status==="applied"?"on the controller":plan.status));
+ $("why-aside").textContent="decided "+when(plan.decided_at);
+ const kids=[h("div",{class:"row",style:"margin-bottom:10px"},h("b",{style:"font-size:17px"},planName(plan.days,plan.cycles,plan.duration)),...badges),
+  h("blockquote",{},plan.rationale||"—")];
+ const chosen=why&&why.options?why.options.find(o=>o.id===plan.id):null;
+ const ceilingWhy=!why?null:why.previous_weekly_minutes===null||why.previous_weekly_minutes===undefined?"first managed week: the "+why.baseline_weekly_minutes+" min baseline"
+  :"last week "+why.previous_weekly_minutes+" min + 25%, at least "+why.baseline_weekly_minutes;
+ const facts=h("div",{class:"grid"});grid(facts,[
+  ["Lawn when decided",mm(why?why.start_deficit_mm:plan.deficit_mm)+" short"],
+  ["Needs water at",(why?why.trigger_mm:(GARDEN.policy||{}).trigger_mm)+" mm short"],
+  ["Allowed this week",why?why.ceiling_minutes+" min per zone":null],
+  ["Budget basis",ceilingWhy],
+  ["Chosen",plan.weekly_minutes+" min/zone/week"],
+  ["Water per watering day","≈ "+mm(plan.depth_mm_per_day)],
+  chosen?["Projected stress",chosen.stress_mm+" mm·days over the trigger",chosen.stress_mm>0?"warn":"ok"]:null,
+  chosen?["Wasted water",mm(chosen.waste_mm)]:null,
+  chosen?["Lawn at week end",mm(chosen.end_deficit_mm)+" short (dry case)"]:null,
+  chosen?["…if forecast rain comes",mm(chosen.wet_scenario_end_deficit_mm)+" short"]:null,
+  why&&why.last_watering?["Last watering",when(why.last_watering)]:null]);
+ kids.push(facts);
+ if(why&&why.current_schedule_problems&&why.current_schedule_problems.length)
+  kids.push(h("p",{class:"note"},"The schedule on the controller before this plan could not be kept: "+why.current_schedule_problems.join("; ")+"."));
+ if(why&&why.forecast){kids.push(h("h3",{},"The forecast it planned with"));kids.push(forecastChart(why.forecast,plan.days))}
+ if(why&&why.options){kids.push(h("h3",{},"Every schedule it could choose, best first"));
+  const t=h("table",{},h("tr",{},h("th",{},"#"),h("th",{},"Schedule"),h("th",{class:"r"},"min/wk"),h("th",{class:"r"},"mm/day"),h("th",{class:"r"},"Stress"),h("th",{class:"r"},"Waste"),h("th",{class:"r"},"End")));
+  why.options.forEach((o,i)=>t.append(h("tr",{class:o.id===plan.id?"chosen":null},h("td",{class:"num dim"},i+1),h("td",{},planName(o.days,o.cycles,o.duration),o.id===plan.id?h("span",{class:"ok"}," ✓"):null),
+   h("td",{class:"r num"},o.weekly_minutes),h("td",{class:"r num"},o.depth_mm_per_day),h("td",{class:"r num "+(o.stress_mm>0?"warn":"")},o.stress_mm),h("td",{class:"r num"},o.waste_mm),h("td",{class:"r num"},o.end_deficit_mm))));
+  kids.push(h("div",{class:"scroll"},t));
+  kids.push(h("p",{class:"note"},"Stress: how far and how long the lawn would sit past the watering trigger if no rain falls (mm × days). Waste: water beyond what the soil can hold. End: deficit after the week. The AI picks among these; the planner checked every one against the hard rules first."))}
+ else kids.push(h("p",{class:"note"},"The forecast and the options behind a plan are recorded from the next weekly plan on. Re-plan in Setup to see them now."));
+ body.replaceChildren(...kids)}
+function forecastChart(days,planDays){
+ const svg=s("svg",{class:"chart",role:"img","data-chart":"forecast"});requestAnimationFrame(()=>drawForecast(svg,days,planDays));return svg}
+function drawForecast(svg,days,planDays){
+ const VW=fit(svg,172),n=days.length,max=Math.max(4,...days.map(d=>Math.max(d.et0_mm,d.rain_mm))),L=26,R=VW-4,bw=(R-L)/n,base=118,y=v=>base-v/max*92,bar=Math.min(15,bw/2-4);
+ for(const v of[0,Math.round(max/2),Math.round(max)])svg.append(s("line",{x1:L,x2:R,y1:y(v),y2:y(v),stroke:"#1f2630"}),s("text",{x:0,y:y(v)+4},v));
+ days.forEach((d,i)=>{const x0=L+i*bw,mid=x0+bw/2,water=planDays&&planDays.map(String).includes(String(d.weekday));
+  if(water)svg.append(s("rect",{x:x0+3,y:6,width:bw-6,height:base-2,rx:6,fill:"rgba(79,195,247,.06)"}));
+  svg.append(s("rect",{x:mid-bar-2,y:y(d.et0_mm),width:bar,height:base-y(d.et0_mm),rx:3,fill:"#e07a5f"},s("title",{},"evaporation "+d.et0_mm+" mm")));
+  svg.append(s("rect",{x:mid+2,y:y(d.rain_mm),width:bar,height:Math.max(0,base-y(d.rain_mm)),rx:3,fill:"#4fc3f7"},s("title",{},"rain "+d.rain_mm+" mm")));
+  svg.append(s("text",{x:mid,y:134,"text-anchor":"middle",style:water?"fill:#e6eaf0;font-weight:600":null},DAYS[d.weekday]+(water?" 💧":"")));
+  svg.append(s("text",{x:mid,y:149,"text-anchor":"middle"},d.rain_mm>=0.1?d.rain_mm+" mm":"dry"));
+  const t=d.watering_window_04_06_min_temp_c;if(t!==undefined&&t!==null)svg.append(s("text",{x:mid,y:164,"text-anchor":"middle",style:t<=2?"fill:#ff6b6b":null},Math.round(t)+"°"))})}
+
+/* ---------- daily check ---------- */
+function renderDaily(){
+ const body=$("daily-body"),A=GARDEN&&GARDEN.automation;if(!A){body.replaceChildren(h("p",{class:"empty"},GARDEN&&!GARDEN.features.automation?"Not connected.":"Loading…"));return}
+ const d=A.daily,today=localDate(new Date());
+ const label={water:["Watering as programmed","ok"],skipped:["Skipped with a one-day rain delay","warn"],delay_already_active:["A rain delay was already set","warn"],
+  missed:["The check did not run in its window","bad"],paused_manual_change:["Paused: the schedule was changed by hand","warn"],paused_seasonal:["Paused: seasonal adjustment is not 100%","warn"],delay_pending:["Setting a rain delay…","warn"]};
+ if(!d){body.replaceChildren(h("p",{class:"empty"},"No daily check has run yet. It runs at 03:10–03:45 every day."));return}
+ const[txt,cls]=label[d.outcome]||[d.outcome,""],dec=d.decision||{};
+ $("daily-aside").textContent=d.date===today?"today":dayLabel(new Date(d.date+"T12:00:00Z"));
+ const reasons={not_a_watering_day:"Not a watering day.",no_rain:"No meaningful rain forecast or fallen.",frost:"Frost forecast during the watering window.",
+  rain_forecast:"Enough rain is forecast, and the lawn can wait until the next watering.",recent_rain:"Enough rain fell in the last 24 hours, and the lawn can wait.",
+  lawn_needs_water_before_next_watering:"Rain is possible, but without it the lawn would pass the trigger before the next watering, so it waters.",
+  no_next_watering_to_wait_for:"No later watering is programmed to wait for.",forecast_too_short_to_prove_skip_is_safe:"The forecast does not reach the next watering, so it does not skip."};
+ const kids=[h("p",{},h("b",{class:cls,style:"font-size:16px"},txt)),dec.reason?h("p",{class:"dim"},reasons[dec.reason]||dec.reason.replace(/_/g," ")):null];
+ if(dec.reason&&dec.reason!=="not_a_watering_day"){const g=h("div",{class:"grid"});grid(g,[["Rain forecast, next 24 h",dec.forecast_rain_mm!==undefined?mm(dec.forecast_rain_mm)+" · "+dec.forecast_probability_pct+"%":null],
+  ["Rain in the last 24 h",dec.recent_rain_mm!==undefined?mm(dec.recent_rain_mm):null],["Lawn at the check",dec.deficit_mm!==undefined?mm(dec.deficit_mm)+" short":null],
+  ["…by the next watering, if dry",dec.dry_deficit_at_next_mm!==undefined?mm(dec.dry_deficit_at_next_mm)+" short":null],
+  ["Coldest at 4–6",dec.min_temp_c!==undefined?Math.round(dec.min_temp_c)+" °C":null],["Next watering",dec.next_watering?when(dec.next_watering):null]]);kids.push(g)}
+ const log=A.daily_log||{},dates=Object.keys(log).sort().reverse().slice(0,10);
+ if(dates.length){kids.push(h("h3",{},"Recent mornings"));const t=h("table",{});for(const dt of dates){const L=log[dt];
+  t.append(h("tr",{},h("td",{class:"num dim",style:"width:110px"},dayLabel(new Date(dt+"T12:00:00Z"))),h("td",{},(label[L.outcome]||[L.outcome])[0]),h("td",{class:"dim"},L.reason?L.reason.replace(/_/g," "):"")))}kids.push(t)}
+ body.replaceChildren(...kids.filter(Boolean))}
+
+/* ---------- water balance ---------- */
+function renderWater(){
+ if(!GARDEN)return;const A=GARDEN.automation,pol=GARDEN.policy||{},samples=(A&&A.balance_log)||[];
+ const svg=$("deficit-chart"),VW=fit(svg,190);const storage=pol.storage_mm||30,trig=pol.trigger_mm||12,L=30,R=VW-6,T=12,B=160;
+ const y=v=>B-v/storage*(B-T);
+ for(const v of[0,trig,storage])svg.append(s("line",{x1:L,x2:R,y1:y(v),y2:y(v),stroke:v===trig?"#f0b429":"#1f2630","stroke-dasharray":v===trig?"5 4":null}),s("text",{x:0,y:y(v)+4},v));
+ if(samples.length<2){svg.append(s("text",{x:(L+R)/2,y:90,"text-anchor":"middle"},samples.length?"One estimate so far: "+mm(samples[0].deficit_mm)+". The line grows with each daily check.":"No estimates yet."))}
+ else{const t0=new Date(samples[0].at).getTime(),t1=new Date(samples[samples.length-1].at).getTime(),x=t=>L+(t-t0)/Math.max(1,t1-t0)*(R-L);
+  let dpath="";samples.forEach((p,i)=>{dpath+=(i?"L":"M")+x(new Date(p.at).getTime()).toFixed(1)+" "+y(p.deficit_mm).toFixed(1)});
+  svg.append(s("path",{d:dpath+"L"+x(t1)+" "+B+"L"+L+" "+B+"Z",fill:"rgba(224,122,95,.12)"}),s("path",{d:dpath,fill:"none",stroke:"#e07a5f","stroke-width":2}));
+  for(const p of samples)svg.append(s("circle",{cx:x(new Date(p.at).getTime()),cy:y(p.deficit_mm),r:2.6,fill:"#e07a5f"},s("title",{},when(p.at)+": "+mm(p.deficit_mm))));
+  svg.append(s("text",{x:L,y:178},dayLabel(new Date(t0))),s("text",{x:R,y:178,"text-anchor":"end"},dayLabel(new Date(t1))))}
+ $("water-aside").textContent=A&&A.estimate?"now "+mm(A.estimate.deficit_mm)+" short":"";
+ const days=GARDEN.weather||[],today=localDate(new Date()),sv=$("wx-chart"),VW2=fit(sv,204);
+ if(!days.length){sv.append(s("text",{x:VW2/2,y:100,"text-anchor":"middle"},"No weather cached yet"));return}
+ const max=Math.max(4,...days.map(d=>Math.max(d.et0_mm,d.rain_mm))),n=days.length,Lx=26,Rx=VW2-4,bw=(Rx-Lx)/n,base=160,yy=v=>base-v/max*140,lab=bw<26?4:2;
+ sv.append(s("defs",{},s("pattern",{id:"hatch",width:4,height:4,patternUnits:"userSpaceOnUse",patternTransform:"rotate(45)"},s("rect",{width:2,height:4,fill:"#4fc3f7"})),
+  s("pattern",{id:"hatchet",width:4,height:4,patternUnits:"userSpaceOnUse",patternTransform:"rotate(45)"},s("rect",{width:2,height:4,fill:"#e07a5f"}))));
+ for(const v of[0,Math.round(max/2),Math.round(max)])sv.append(s("line",{x1:Lx,x2:Rx,y1:yy(v),y2:yy(v),stroke:"#1f2630"}),s("text",{x:0,y:yy(v)+4},v));
+ days.forEach((d,i)=>{const x0=Lx+i*bw,f=d.forecast_hours>12,w=Math.max(2,bw/2-2);
+  if(d.date===today)sv.append(s("rect",{x:x0,y:6,width:bw,height:base-6,fill:"rgba(79,140,255,.08)"}));
+  sv.append(s("rect",{x:x0+1,y:yy(d.et0_mm),width:w,height:base-yy(d.et0_mm),fill:f?"url(#hatchet)":"#e07a5f"},s("title",{},d.date+" ET0 "+d.et0_mm+" mm")));
+  sv.append(s("rect",{x:x0+1+w+1,y:yy(d.rain_mm),width:w,height:Math.max(0,base-yy(d.rain_mm)),fill:f?"url(#hatch)":"#4fc3f7"},s("title",{},d.date+" rain "+d.rain_mm+" mm"+(f?" ("+d.probability_pct+"%)":""))));
+  const ti=days.findIndex(x=>x.date===today);if((i%lab===0&&(ti<0||Math.abs(i-ti)>1))||d.date===today)sv.append(s("text",{x:x0+bw/2,y:178,"text-anchor":"middle",style:d.date===today?"fill:#e6eaf0":null},d.date===today?"today":d.date.slice(8)+"/"+d.date.slice(5,7)))});
+ sv.append(s("text",{x:Rx,y:196,"text-anchor":"end"},"weather fetched "+ago(GARDEN.weather_fetched_at)))}
+
+/* ---------- Setup ---------- */
+const POLICY_GROUPS=[
+ ["When it waters","_schedule",[["earliest_start","Earliest start","time"],["end_target","Finish by","time"],["gap_minutes","Gap between zones","min"],["soak_minutes","Soak between pulses","min"],["pulse_max_minutes","Longest pulse","min"],["max_days","Most days per week",""],["min_days_between_waterings","Days between waterings",""]]],
+ ["How much water","_water",[["trigger_mm","Water when this short","mm"],["refill_mm","Aim to refill to","mm"],["storage_mm","Soil holds","mm"],["spray_mm_h","Sprinkler rate","mm/h"],["efficiency","Efficiency",""],["turf_coefficient","Lawn coefficient",""],["rain_fraction","Rain that counts",""],["event_min_mm","Least per watering day","mm"],["event_max_mm","Most per watering day","mm"]]],
+ ["Weekly budget","_budget",[["baseline_weekly_minutes","Always allowed","min/zone"],["weekly_max_minutes","Never more than","min/zone"],["weekly_increase_fraction","Growth per week (0.25 = 25%)",""]]],
+ ["Morning rain check","_daily",[["rain_mm","Skip if rain at least","mm"],["rain_probability_pct","…with probability","%"],["frost_c","Skip if colder than","°C"],["daily_et_margin","Dry-case evaporation margin","×"]]]];
+function renderSetup(){
+ if(!GARDEN)return;const A=GARDEN.automation,f=GARDEN.features,pol=GARDEN.policy;
+ // automation
+ const as=$("auto-setup");if(!f.setup||!A){as.replaceChildren(h("p",{class:"empty"},"The watering automation is not connected to this bridge."))}
+ else{const live=A.mode==="live",reason=h("input",{placeholder:"Reason (shown on this page)",style:"width:220px"});
+  as.replaceChildren(h("div",{class:"row split"},h("div",{},h("b",{class:live?"ok":"warn"},live?"Live":"Paused"),h("span",{class:"dim"}," · "+(live?"adjusts the schedule every Sunday and checks for rain every morning":(A.paused_reason||"")))),
+   h("div",{class:"row"},live?reason:null,live?h("button",{onclick:async()=>{if(await confirmBox("Pause the automation?","The controller keeps its current schedule. Nothing is changed automatically until you resume."))post("/site/automation/pause",{reason:reason.value},"setup-msg",60000)}},"Pause")
+    :h("button",{class:"primary",onclick:async()=>{if(await confirmBox("Resume the automation?","It takes over from the schedule now on the controller and plans the week right away (one AI call). Lucas gets a Telegram if the schedule changes."))post("/site/automation/resume",{},"setup-msg",620000)}},"Resume"),
+    live?h("button",{onclick:async()=>{if(await confirmBox("Re-plan this week now?","Recomputes the water balance and the forecast, asks the AI to choose, and writes the result. Lucas gets a Telegram if the schedule changes."))post("/site/automation/replan",{},"setup-msg",620000)}},"Re-plan now"):null)))}
+ // policy
+ const pd=$("policy");if(!pol){pd.replaceChildren(h("p",{class:"empty"},"Policy not available."))}
+ else if(!pd.dataset.built||pd.dataset.ver!==JSON.stringify(pol)){pd.dataset.built=1;pd.dataset.ver=JSON.stringify(pol);policyDraft={};
+  const kids=POLICY_GROUPS.map(([title,basis,fields])=>h("div",{class:"fieldset"},h("div",{class:"fs-h"},title),pol[basis]?h("div",{class:"fs-b"},pol[basis]):null,
+   h("div",{class:"fields"},fields.map(([k,label,unit])=>{const isTime=unit==="time",inp=h("input",{type:isTime?"time":"number",step:isTime?60:"any",value:pol[k],class:"num",style:isTime?"width:96px":null});
+    const wrap=h("div",{class:"field"},h("label",{},label),h("span",{class:"row",style:"gap:5px;flex-wrap:nowrap"},inp,unit&&!isTime?h("small",{class:"dim"},unit):null));
+    inp.oninput=()=>{const v=isTime?inp.value:Number(inp.value);if(String(v)===String(pol[k]))delete policyDraft[k];else policyDraft[k]=v;wrap.classList.toggle("changed",k in policyDraft);saveBtn.disabled=!Object.keys(policyDraft).length};return wrap}))));
+  const saveBtn=h("button",{class:"primary",disabled:true,onclick:async()=>{const n=Object.keys(policyDraft).length;if(!n)return;
+   const list=h("div",{class:"diff"},Object.entries(policyDraft).map(([k,v])=>k+": "+pol[k]+" → "+v).join("\n"));
+   if(await confirmBox("Save "+n+" policy change"+(n>1?"s":"")+"?","Takes effect from the next weekly plan. Use Re-plan now to apply it this week.",list)){const r=await post("/site/policy",{changes:policyDraft},"setup-msg",60000);if(r.ok){pd.dataset.ver="";}}}},"Save policy");
+  pd.replaceChildren(...kids,h("div",{class:"row"},saveBtn,h("span",{class:"note",style:"margin:0"},"Changed values are outlined. The automation validates every value and refuses unsafe ones.")))}
+ renderManual();
+ // clock
+ const clk=LIVE&&LIVE.clock,cv=clk&&clk.value,cs=$("clock-setup");
+ const g=h("div",{class:"grid"});grid(g,[["Last check",clk?when(clk.at):"not checked since the bridge started"],
+  cv?["Result",cv.status||cv.outcome,cv.status==="healthy"?"ok":"warn"]:null,cv&&cv.drift_seconds_bounds?["Controller vs true time",cv.drift_seconds_bounds.map(x=>(x>=0?"+":"−")+Math.abs(x).toFixed(1)).join(" to ")+" s"]:null,
+  cv&&cv.reason&&cv.status!=="healthy"?["Reason",cv.reason]:null]);
+ cs.replaceChildren(g,h("div",{class:"row",style:"margin-top:10px"},h("button",{class:"sm",disabled:!f.clock,onclick:()=>post("/site/clock/check",{},"setup-msg",200000)},"Check now"),
+  h("button",{class:"sm",disabled:!f.clock,onclick:async()=>{if(await confirmBox("Sync the controller clock?","Only if it is off by more than 60 s and no watering is near. The bridge checks every programmed run first."))post("/site/clock/sync",{},"setup-msg",200000)}},"Sync if drifted")),
+  h("p",{class:"note"},"The health monitor checks it every morning at 06:30 and corrects it only when it is off by more than 60 seconds."));
+ // controller
+ const w=(LIVE&&DEBUG&&DEBUG.cache&&DEBUG.cache.wifi)||(LIVE&&LIVE.wifi),hl=LIVE&&LIVE.health.controller;
+ grid($("controller-info"),[["Model",hl?hl.model+(hl.firmware?" · firmware "+hl.firmware:""):null],["Seasonal adjustment",LIVE&&LIVE.seasonal?LIVE.seasonal.value+"%":null],
+  ["WiFi",w?w.ssid+" · "+w.rssi+" dBm":null],["Address",w?w.ip:null],["Polls answered",hl?hl.polls:null],["Last answer",hl?ago(hl.last_ok_at):null]])}
+function renderManual(){
+ const box=$("manual");if(!LIVE||!GARDEN)return;const A=GARDEN.automation,sched=LIVE.schedules&&LIVE.schedules.value;
+ const locked=A&&A.mode==="live";
+ if(locked){box.replaceChildren(h("p",{class:"dim",style:"font-size:13.5px"},"The automation owns the schedule while it is live. Pause it above to set the schedule by hand; a change made elsewhere pauses it anyway."));manualDraft=null;return}
+ if(!sched){box.replaceChildren(h("p",{class:"empty"},"No controller read yet."));return}
+ if(manualDraft&&box.dataset.built)return;box.dataset.built=1;manualDraft={};
+ const rows=ORDER.map(z=>{const r=JSON.parse(JSON.stringify(sched[String(z)]));manualDraft[z]=r;
+  const ds=h("span",{class:"dayset"},DAYS.map((d,i)=>{const b=h("button",{class:r.days.includes(i)?"on":null,title:DAYS_LONG[i],onclick:()=>{const k=r.days.indexOf(i);if(k>=0)r.days.splice(k,1);else{r.days.push(i);r.days.sort()}b.classList.toggle("on")}},d[0]);return b}));
+  const st=h("input",{class:"starts num",value:r.starts.join(", "),placeholder:"04:30, 05:00",oninput:e=>{r.starts=e.target.value.split(/[ ,]+/).filter(Boolean)}});
+  const du=h("input",{type:"number",min:1,max:199,value:r.duration,class:"num",style:"width:64px",oninput:e=>{r.duration=Number(e.target.value)}});
+  const msg=h("div",{class:"msg"}),out=h("div",{});
+  const pv=h("button",{class:"sm",onclick:async()=>{r.frequency="custom";const j=await post("/site/schedule/preview",{zone:z,schedule:{duration:r.duration,starts:r.starts,frequency:"custom",days:r.days}},null);
+   msg.textContent=j.message||"";msg.className="msg "+(j.ok?"":"bad");out.replaceChildren();if(!j.ok)return;const plan=j.result.plan;
+   const line=x=>x.starts.length?DAYS.filter((_,i)=>x.days.includes(i)).join(" ")+" · "+x.starts.join(", ")+" · "+x.duration+" min":"off (no start times)";
+   out.append(h("div",{class:"diff"},"now:  "+line(plan.before)+"\nnew:  "+line(plan.after)),h("div",{class:"row",style:"margin-top:8px"},h("button",{class:"primary sm",onclick:async()=>{
+    const k=await post("/site/schedule/apply",{token:plan.token},null);msg.textContent=k.message;msg.className="msg "+(k.ok?"ok":"bad");out.replaceChildren();box.dataset.built="";}},"Write to controller"),h("span",{class:"note",style:"margin:0"},"Preview valid for 5 minutes.")))}},"Preview");
+  return h("div",{class:"sched-row"},h("div",{class:"zn"},h("span",{class:"sw",style:"display:inline-block;width:9px;height:9px;border-radius:2px;background:"+ZONES[z].c}),ZONES[z].name),
+   h("div",{},h("div",{class:"inputs"},ds,st,du,h("small",{class:"dim"},"min"),pv),msg,out))});
+ box.replaceChildren(...rows,h("p",{class:"note"},"Each zone is written on its own, with a conflict check, a saved snapshot and a read-back. Empty start times turn a zone off. Nothing checks overlaps or the 06:00 finish here: that is the automation's job."))}
+$("refresh").onclick=()=>post("/site/refresh",{},"setup-msg",60000);
+
+/* ---------- Messages ---------- */
+function renderMessages(){
+ const box=$("msgs"),A=GARDEN&&GARDEN.automation;if(!A){box.replaceChildren(h("p",{class:"empty"},"Not connected."));return}
+ const items=[...(A.outbox||[]).map(m=>({...m,pending:true})),...(A.sent||[]).slice().reverse()];
+ if(!items.length){box.replaceChildren(h("p",{class:"empty"},"No messages yet. Lucas gets one for each applied schedule change and each rain delay."));return}
+ box.replaceChildren(...items.map(m=>h("div",{class:"msgbox"},h("div",{class:"when"},h("span",{},m.pending?"waiting to send":when(m.sent_at)),m.pending?h("span",{class:"badge warn"},m.attempts+" attempt"+(m.attempts===1?"":"s")+(m.last_error?" · "+m.last_error:"")):h("span",{class:"badge ok"},m.detail==="timeout_assumed_delivered"?"sent (timeout)":"sent")),
+  h("div",{class:"text"},m.text||"(text not recorded for messages sent before the bridge site existed: "+m.id+")"))))}
+
+/* ---------- Debug ---------- */
+function renderDebug(){
+ if(!DEBUG)return;const hl=DEBUG.health,c=hl.controller;
+ grid($("dbg-health"),[["Bridge started",when(hl.started_at)],["Controller",c.connected?(c.reachable?"answering":"not answering"):"not connected",c.reachable?"ok":"bad"],
+  ["Polls answered",c.polls],["Consecutive failures",c.failures,c.failures?"warn":null],["Last answer",ago(c.last_ok_at)],["Last error",c.last_error],
+  ["MQTT",DEBUG.mqtt.connected?"connected":DEBUG.mqtt.state,DEBUG.mqtt.connected?"ok":"bad"],["Controller lock",DEBUG.lock_held?"held (a call is running)":"free"],
+  ["Firmware",c.firmware],["Controller id",c.controller_id]]);
+ const ev=DEBUG.events||[];const t=h("table",{},h("tr",{},h("th",{},"When"),h("th",{},"From"),h("th",{},"What"),h("th",{},"Result")));
+ for(const e of ev.slice(0,80))t.append(h("tr",{},h("td",{class:"num dim",style:"white-space:nowrap"},when(e.at)),h("td",{class:"dim"},e.kind),h("td",{},e.detail),
+  h("td",{class:e.ok===false?"bad":e.ok?"ok":"dim"},e.ok===null?"":(e.outcome||"")+(e.code?" · "+e.code:""))));
+ $("dbg-ev").replaceChildren(ev.length?t:h("p",{class:"empty"},"Nothing since the bridge started."));
+ const A=GARDEN&&GARDEN.automation;const fa=A?Object.entries(A.faults||{}):[];
+ const ag=h("div",{class:"grid"});grid(ag,[["Mode",A&&A.mode],["Week planned",A&&A.week],["Last run",A&&A.last_run?when(A.last_run.at)+" · "+A.last_run.command+" → "+A.last_run.result:null],["State file",GARDEN&&GARDEN.automation_updated?"written "+ago(GARDEN.automation_updated):null]]);
+ $("dbg-auto").replaceChildren(ag,...(fa.length?fa.map(([k,f])=>h("div",{class:"banner bad",style:"margin-top:8px"},h("div",{},h("b",{},k),h("div",{class:"dim"},f.detail),h("small",{class:"dim"},"since "+when(f.since)+" · "+f.count+"×")))):[h("p",{class:"note"},"No faults.")]));
+ const sn=DEBUG.snapshots||[];const st=h("table",{},h("tr",{},h("th",{},"When"),h("th",{},"Target"),h("th",{},"Before → after")));
+ for(const x of sn)st.append(h("tr",{},h("td",{class:"num dim",style:"white-space:nowrap"},when(x.at)),h("td",{},x.target+(x.zone?" "+(ZONES[x.zone]?ZONES[x.zone].name:x.zone):"")),
+  h("td",{class:"num",style:"font-size:12px"},JSON.stringify(x.before)+" → "+JSON.stringify(x.after))));
+ $("dbg-snap").replaceChildren(sn.length?st:h("p",{class:"empty"},"No writes through this bridge yet."));
+ $("dbg-cache").textContent=JSON.stringify({live:DEBUG.live,...DEBUG.cache},null,2);
+ $("dbg-astate").textContent=A?JSON.stringify(A,null,2):"—";
+ grid($("dbg-cfg"),Object.entries(DEBUG.config).map(([k,v])=>[k.replace(/_/g," "),v]));
+ $("debug-aside").textContent="refreshed "+hm(new Date())}
+
+/* ---------- Log ---------- */
+let logTimer=null;
+async function refreshLog(){
+ try{const j=await getJSON("/site/log?source="+logSource+"&lines=600");const f=$("log-filter").value.toLowerCase(),warn=$("log-warn").checked,pre=$("log-pre");
+  const atBottom=pre.scrollTop+pre.clientHeight>=pre.scrollHeight-20;pre.replaceChildren();
+  if(!j.available){pre.textContent="(this log is not available on this bridge)";return}
+  for(const line of j.lines){if(f&&!line.toLowerCase().includes(f))continue;const isW=/ WARNING | warn/i.test(line),isE=/ ERROR | CRITICAL |Traceback|rc=[1-9]/.test(line);if(warn&&!isW&&!isE)continue;
+   const m=line.match(/^(\[?\d{4}-\d\d-\d\dT[\d:]+Z\]?)(.*)$/);const row=h("span",{class:isE?"e":isW?"w":null});
+   if(m){const d=new Date(m[1].replace(/[\[\]]/g,""));row.append(h("span",{class:"t"},isNaN(d)?m[1]:fmt(d,{month:"2-digit",day:"2-digit"})+" "+fmt(d,{hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})),m[2])}else row.append(line);
+   pre.append(row,"\n")}
+  if(atBottom)pre.scrollTop=pre.scrollHeight;$("log-note").textContent=(j.modified?"last written "+ago(j.modified)+" · ":"")+"times are local";}
+ catch(e){$("log-note").textContent="log not reachable"}}
+$("log-tabs").onclick=e=>{const b=e.target.closest("button");if(!b)return;logSource=b.dataset.s;for(const x of $("log-tabs").children)x.classList.toggle("on",x===b);$("log-pre").textContent="";refreshLog()};
+$("log-filter").oninput=refreshLog;$("log-warn").onchange=refreshLog;
+
+/* ---------- polling ---------- */
+async function refreshLive(){try{LIVE=await getJSON("/site/live")}catch(e){LIVE=null}renderPills();renderNow();renderWeek()}
+async function refreshGarden(){try{GARDEN=await getJSON("/site/garden")}catch(e){return}renderNow();renderWeek();renderWhy();renderDaily();renderWater();renderSetup();renderMessages()}
+async function refreshDebug(){try{DEBUG=await getJSON("/site/debug")}catch(e){return}renderDebug()}
+function visible(id){const r=$(id).getBoundingClientRect();return r.top<innerHeight&&r.bottom>0}
+setInterval(()=>{$("clock").textContent=fmt(new Date(),{weekday:"short",hour:"2-digit",minute:"2-digit",second:"2-digit",hour12:false})},1000);
+setInterval(refreshLive,4000);setInterval(refreshGarden,60000);
+setInterval(()=>{if(visible("debug"))refreshDebug()},10000);
+setInterval(()=>{if(visible("log")&&$("log-follow").checked)refreshLog()},3000);
+const navLinks=[...document.querySelectorAll("nav a")];
+addEventListener("scroll",()=>{let cur=null;for(const a of navLinks){const sec=$(a.hash.slice(1));if(sec.getBoundingClientRect().top<120)cur=a}navLinks.forEach(a=>a.classList.toggle("on",a===cur))},{passive:true});
+let resizeTimer=null;addEventListener("resize",()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{renderWeek();renderWhy();renderWater()},200)});
+refreshLive().then(refreshGarden).then(refreshDebug).then(refreshLog);
+</script>
+</body></html>

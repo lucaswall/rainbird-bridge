@@ -1,0 +1,22 @@
+[Unit]
+Description=rainbird-bridge — the only connection to the garden's Rain Bird controller; site, API and HA entities
+After=network-online.target
+Wants=network-online.target
+# A crash loop must end as a failed unit the health monitor reports, not hammer the controller.
+StartLimitIntervalSec=3600
+StartLimitBurst=10
+
+[Service]
+Type=simple
+# The deployed tree, never a working copy (CLAUDE.md, "Deploy from a tree nobody edits").
+WorkingDirectory=%h/.local/lib/rainbird-bridge
+ExecStart=%h/.local/lib/rainbird-bridge/.venv/bin/python -m rainbird_bridge
+Restart=always
+RestartSec=15
+# SIGTERM waits for the controller call in progress: a write is never cut in half.
+TimeoutStopSec=100
+MemoryMax=192M
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=default.target

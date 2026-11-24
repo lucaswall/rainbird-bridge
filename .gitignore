@@ -1,0 +1,25 @@
+# Site-specific everything: real IPs, MACs, credentials, captures, notes. See RULE 0 in CLAUDE.md.
+local/*
+!local/README.md
+
+# Runtime credentials. The committed file is .env.example, placeholders only.
+.env
+
+# The private half of the agent instructions — hosts and operational detail.
+CLAUDE.local.md
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+build/
+.pytest_cache/
+.ruff_cache/
+
+# Logs and preview screenshots
+*.log
+preview/
+
+# Claude Code — machine-local overrides
+.claude/settings.local.json
