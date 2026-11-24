@@ -98,6 +98,7 @@ class Bridge:
         self.files = Cached()
         self.setup_lock = asyncio.Lock()  # one automation/clock CLI run at a time, from the site or HA
         self.running: str | None = None
+        self.summary_error: str | None = None
         self.settings = self._load_settings()
         self.mqtt = ha_mqtt.Publisher(cfg.mqtt_host, cfg.mqtt_port, cfg.mqtt_user, cfg.mqtt_password,
                                       self.command, cfg.controller_mac, cfg.site_url,
@@ -126,8 +127,12 @@ class Bridge:
                 weather_days=weather_days(self.files.load(self.cfg.weather_cache)),
                 busy=self.running, run_minutes=self.settings['run_minutes'])
         except Exception as exc:  # a malformed automation file must not stop the poller
-            log.warning('summary for HA not built: %s: %s', type(exc).__name__, exc)
+            error = f'{type(exc).__name__}: {exc}'
+            if error != self.summary_error:  # once per distinct error, not every poll
+                log.warning('summary for HA not built: %s', error)
+            self.summary_error = error
             return
+        self.summary_error = None
         for topic, value in payloads.items():
             self.mqtt.publish(topic, value)
 

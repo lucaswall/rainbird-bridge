@@ -14,6 +14,7 @@ from .model import ZONES
 ORDER = (1, 3, 2)  # watering order: Back, Side, Front
 DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 HA_STATE_MAX = 250  # HA truncates states over 255 characters
+SKIPPED = ('skipped', 'delay_already_active', 'delay_pending')
 DAILY_TEXT = {'water': 'Watering as programmed', 'skipped': 'Skipped with a one-day rain delay',
               'delay_already_active': 'A rain delay was already set', 'missed': 'The check did not run in time',
               'paused_manual_change': 'Paused: schedule changed by hand', 'paused_seasonal': 'Paused: seasonal % not 100',
@@ -88,7 +89,7 @@ def describe(schedules: dict | None) -> dict[str, Any]:
     minutes = max(z['minutes'] for z in zones)
     day_names = [DAYS[d] for d in sorted(days, key=lambda d: (d + 6) % 7)]
     per = f'{pulses} × {minutes} min' if pulses > 1 else f'{minutes} min'
-    return {'text': ' · '.join(day_names) + ' · ' + per, 'days': day_names, 'zones': zones,
+    return {'text': ', '.join(day_names) + ' · ' + per, 'days': day_names, 'zones': zones,
             'first_start': clock(min(starts)), 'last_end': clock(max(ends)),
             'minutes_per_day': pulses * minutes}
 
@@ -101,15 +102,13 @@ def week(schedules: dict | None, weather_days: list[dict], daily_log: dict, now:
         day = now.date() + timedelta(days=offset)
         runs = runs_on(schedules or {}, day)
         w = by_date.get(day.isoformat(), {})
-        logged = (daily_log or {}).get(day.isoformat())
-        if logged:
-            status = DAILY_TEXT.get(logged.get('outcome'), logged.get('outcome'))
-        elif runs and offset < delay:
-            status = 'rain delay'
-        elif runs:
-            status = f'{clock(runs[0][0])}–{clock(max(r[1] for r in runs))}'
-        else:
+        logged = (daily_log or {}).get(day.isoformat()) or {}
+        if not runs:
             status = ''
+        elif offset < delay or logged.get('outcome') in SKIPPED:
+            status = 'Skipped · rain delay'
+        else:
+            status = f'{clock(runs[0][0])}–{clock(max(r[1] for r in runs))}'
         rows.append({'date': day.isoformat(), 'day': 'Today' if offset == 0 else DAYS[weekday(day)],
                      'waters': bool(runs), 'status': status,
                      'rain_mm': w.get('rain_mm'), 'probability_pct': w.get('probability_pct'),
@@ -118,7 +117,7 @@ def week(schedules: dict | None, weather_days: list[dict], daily_log: dict, now:
 
 
 def plan_name(option: dict) -> str:
-    days = ' + '.join(DAYS[d] for d in sorted(option.get('days') or [], key=lambda d: (d + 6) % 7)) or 'No watering'
+    days = ', '.join(DAYS[d] for d in sorted(option.get('days') or [], key=lambda d: (d + 6) % 7)) or 'No watering'
     if not option.get('days'):
         return days
     cycles, duration = option.get('cycles'), option.get('duration')
@@ -175,7 +174,7 @@ def ha_payloads(*, base: str, now: datetime, reachable: bool, live: dict, schedu
         'rationale': rationale, 'plan': plan_name(plan) if plan else None,
         'reviewed_by_ai': review.get('status') == 'reviewed', 'decided_at': plan.get('decided_at'),
         'applied': plan.get('status') == 'applied',
-        'lawn_short_at_decision_mm': why.get('start_deficit_mm', plan.get('deficit_mm')),
+        'lawn_short_at_plan_start_mm': why.get('start_deficit_mm', plan.get('deficit_mm')),
         'mm_per_watering_day': plan.get('depth_mm_per_day'), 'minutes_per_week': plan.get('weekly_minutes'),
         'projected_stress_mm_days': chosen.get('stress_mm'), 'wasted_mm': chosen.get('waste_mm'),
         'week_end_short_mm': chosen.get('end_deficit_mm'),

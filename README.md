@@ -15,8 +15,12 @@ goes through this one process and its one lock:
   From the site you can run or stop zones and set a rain delay. You can also pause, resume or
   re-plan the watering automation, edit its policy, set the schedule by hand while the automation
   is paused, and check or sync the controller clock.
-- **Home Assistant** gets switches per zone, the rain-delay number and the rain sensor through MQTT
-  discovery, with its own broker login.
+- **Home Assistant** gets, through MQTT discovery with its own broker login: a switch per zone,
+  the run length those switches use, the rain-delay number and the rain sensor; sensors for the
+  status, the next watering, the schedule (with the week ahead as attributes), why the schedule is
+  what it is, the lawn's water deficit and this morning's rain check; and, when the automation is
+  configured, its on/off switch and a re-plan button. The sensors are built in `summary.py` and sent
+  only when they change.
 - **Scripts and agents on the host** use the engine API, `POST /api` (loopback only). It does exact
   previews, conflict checks, pre-change snapshots, a single write and a fresh read-back.
 

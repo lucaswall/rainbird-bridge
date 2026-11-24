@@ -14,7 +14,7 @@ everything here.
 
 | where | what | tested by |
 |---|---|---|
-| `model.py`, `clock_safety.py`, `guard.py` | pure rules: schedule contract, clock-sync safety, who may use the site | `make test` |
+| `model.py`, `clock_safety.py`, `guard.py`, `summary.py` | pure rules: schedule contract, clock-sync safety, who may use the site, what HA is told | `make test` |
 | `engine.py` | one-lock transactions against a controller object | `make test` with the fake controller |
 | `service.py`, `mqtt.py`, `web.py`, `garden.py` | the process: polling, HA, the site, the automation's files | `make test` for routing and shapes, `make preview` for the page, by hand for the rest |
 | `page.html` | the site | `make preview` (no console errors, read the screenshots) |

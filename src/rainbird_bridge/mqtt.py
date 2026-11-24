@@ -81,7 +81,8 @@ def discovery(controller_mac: str, site_url: str | None = None, automation: bool
         docs.append(('homeassistant/switch/rainbird_garden_automation/config', {
             'name': 'Automation', 'unique_id': 'rainbird_garden_automation', 'default_entity_id': 'switch.garden_sprinklers_automation',
             'icon': 'mdi:robot-outline', 'state_topic': BASE + '/automation/state', 'command_topic': BASE + '/automation/set',
-            'json_attributes_topic': BASE + '/automation/attributes', 'payload_on': 'ON', 'payload_off': 'OFF', **bridge_only}))
+            'json_attributes_topic': BASE + '/automation/attributes', 'payload_on': 'ON', 'payload_off': 'OFF',
+            'entity_category': 'config', **bridge_only}))  # config: HA's HomeKit bridge skips it, so no Siri "turn off" pauses it
         docs.append(('homeassistant/button/rainbird_garden_replan/config', {
             'name': 'Re-plan this week', 'unique_id': 'rainbird_garden_replan', 'default_entity_id': 'button.garden_sprinklers_replan',
             'icon': 'mdi:calendar-refresh', 'command_topic': BASE + '/replan/press', 'payload_press': 'PRESS', **bridge_only}))

@@ -21,7 +21,7 @@ class SummaryTests(unittest.TestCase):
 
     def test_describe(self):
         info = summary.describe(SCHED)
-        self.assertEqual(info['text'], 'Wed · Fri · Sun · 2 × 7 min')
+        self.assertEqual(info['text'], 'Wed, Fri, Sun · 2 × 7 min')
         self.assertEqual((info['first_start'], info['last_end'], info['minutes_per_day']), ('04:00', '04:57', 14))
         self.assertEqual([z['name'] for z in info['zones']], ['Back', 'Side', 'Front'])
         off = {k: {**v, 'starts': []} for k, v in SCHED.items()}
@@ -30,7 +30,8 @@ class SummaryTests(unittest.TestCase):
     def test_payloads(self):
         automation = {'mode': 'live', 'faults': {}, 'estimate': {'deficit_mm': 16.2, 'at': 'x'},
                       'daily': {'date': '2026-11-24', 'outcome': 'water', 'decision': {'reason': 'not_a_watering_day'}},
-                      'daily_log': {'2026-11-24': {'outcome': 'water'}},
+                      'daily_log': {'2026-11-24': {'outcome': 'water', 'reason': 'not_a_watering_day'},
+                                    '2026-11-25': {'outcome': 'skipped'}},
                       'plan': {'id': 'a', 'days': [0, 3, 5], 'cycles': 4, 'duration': 7, 'rationale': 'Hot and dry. ' * 40,
                                'status': 'applied', 'review': {'status': 'reviewed'},
                                'why': {'forecast': [{'et0_mm': 6.5, 'rain_mm': 0}], 'options': [{'id': 'a', 'stress_mm': 5.7}]}}}
@@ -44,7 +45,8 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(out['b/automation/state'], 'ON')
         week = json.loads(out['b/schedule/attributes'])['week']
         self.assertEqual([w['day'] for w in week][:3], ['Today', 'Wed', 'Thu'])
-        self.assertTrue(week[1]['waters'])
+        self.assertEqual([w['status'] for w in week[:5]], ['', 'Skipped · rain delay', '', '04:00–04:57', ''])
+        self.assertEqual(json.loads(out['b/reason/attributes'])['plan'], 'Wed, Fri, Sun · 4 × 7 min')
         down = summary.ha_payloads(base='b', now=NOW, reachable=False, live={}, schedules=None, automation=None,
                                    policy=None, weather_days=[], busy=None, run_minutes=6)
         self.assertEqual(down['b/status/state'], 'Controller not answering')
