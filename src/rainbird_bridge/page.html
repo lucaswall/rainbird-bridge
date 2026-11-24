@@ -443,13 +443,9 @@ function renderWhy(){
  const kids=[h("div",{class:"row",style:"margin-bottom:10px"},h("b",{style:"font-size:17px"},planName(plan.days,plan.cycles,plan.duration)),...badges),
   h("blockquote",{},plan.rationale||"—")];
  const chosen=why&&why.options?why.options.find(o=>o.id===plan.id):null;
- const ceilingWhy=!why?null:why.previous_weekly_minutes===null||why.previous_weekly_minutes===undefined?"first managed week: the "+why.baseline_weekly_minutes+" min baseline"
-  :"last week "+why.previous_weekly_minutes+" min + 25%, at least "+why.baseline_weekly_minutes;
  const facts=h("div",{class:"grid"});grid(facts,[
   ["Lawn when decided",mm(why?why.start_deficit_mm:plan.deficit_mm)+" short"],
   ["Needs water at",(why?why.trigger_mm:(GARDEN.policy||{}).trigger_mm)+" mm short"],
-  ["Allowed this week",why?why.ceiling_minutes+" min per zone":null],
-  ["Budget basis",ceilingWhy],
   ["Chosen",plan.weekly_minutes+" min/zone/week"],
   ["Water per watering day","≈ "+mm(plan.depth_mm_per_day)],
   chosen?["Projected stress",chosen.stress_mm+" mm·days over the trigger",chosen.stress_mm>0?"warn":"ok"]:null,
@@ -534,8 +530,7 @@ function renderWater(){
 /* ---------- Setup ---------- */
 const POLICY_GROUPS=[
  ["When it waters","_schedule",[["earliest_start","Earliest start","time"],["end_target","Finish by","time"],["gap_minutes","Gap between zones","min"],["soak_minutes","Soak between pulses","min"],["pulse_max_minutes","Longest pulse","min"],["max_days","Most days per week",""],["min_days_between_waterings","Days between waterings",""]]],
- ["How much water","_water",[["trigger_mm","Water when this short","mm"],["refill_mm","Aim to refill to","mm"],["storage_mm","Soil holds","mm"],["spray_mm_h","Sprinkler rate","mm/h"],["efficiency","Efficiency",""],["turf_coefficient","Lawn coefficient",""],["rain_fraction","Rain that counts",""],["event_min_mm","Least per watering day","mm"],["event_max_mm","Most per watering day","mm"]]],
- ["Weekly budget","_budget",[["baseline_weekly_minutes","Always allowed","min/zone"],["weekly_max_minutes","Never more than","min/zone"],["weekly_increase_fraction","Growth per week (0.25 = 25%)",""]]],
+ ["How much water",["_water","_amount"],[["trigger_mm","Water when this short","mm"],["refill_mm","Aim to refill to","mm"],["storage_mm","Soil holds","mm"],["spray_mm_h","Sprinkler rate","mm/h"],["efficiency","Efficiency",""],["turf_coefficient","Lawn coefficient",""],["rain_fraction","Rain that counts",""],["event_min_mm","Least per watering day","mm"],["event_max_mm","Most per watering day","mm"]]],
  ["Morning rain check","_daily",[["rain_mm","Skip if rain at least","mm"],["rain_probability_pct","…with probability","%"],["frost_c","Skip if colder than","°C"],["daily_et_margin","Dry-case evaporation margin","×"]]]];
 function renderSetup(){
  if(!GARDEN)return;const A=GARDEN.automation,f=GARDEN.features,pol=GARDEN.policy;
@@ -549,10 +544,10 @@ function renderSetup(){
  // policy
  const pd=$("policy");if(!pol){pd.replaceChildren(h("p",{class:"empty"},"Policy not available."))}
  else if(!pd.dataset.built||pd.dataset.ver!==JSON.stringify(pol)){pd.dataset.built=1;pd.dataset.ver=JSON.stringify(pol);policyDraft={};
-  const kids=POLICY_GROUPS.map(([title,basis,fields])=>h("div",{class:"fieldset"},h("div",{class:"fs-h"},title),pol[basis]?h("div",{class:"fs-b"},pol[basis]):null,
+  const kids=POLICY_GROUPS.map(([title,basis,fields])=>{const why=[].concat(basis).map(k=>pol[k]).filter(Boolean).join(" ");return h("div",{class:"fieldset"},h("div",{class:"fs-h"},title),why?h("div",{class:"fs-b"},why):null,
    h("div",{class:"fields"},fields.map(([k,label,unit])=>{const isTime=unit==="time",inp=h("input",{type:isTime?"time":"number",step:isTime?60:"any",value:pol[k],class:"num",style:isTime?"width:96px":null});
     const wrap=h("div",{class:"field"},h("label",{},label),h("span",{class:"row",style:"gap:5px;flex-wrap:nowrap"},inp,unit&&!isTime?h("small",{class:"dim"},unit):null));
-    inp.oninput=()=>{const v=isTime?inp.value:Number(inp.value);if(String(v)===String(pol[k]))delete policyDraft[k];else policyDraft[k]=v;wrap.classList.toggle("changed",k in policyDraft);saveBtn.disabled=!Object.keys(policyDraft).length};return wrap}))));
+    inp.oninput=()=>{const v=isTime?inp.value:Number(inp.value);if(String(v)===String(pol[k]))delete policyDraft[k];else policyDraft[k]=v;wrap.classList.toggle("changed",k in policyDraft);saveBtn.disabled=!Object.keys(policyDraft).length};return wrap})))});
   const saveBtn=h("button",{class:"primary",disabled:true,onclick:async()=>{const n=Object.keys(policyDraft).length;if(!n)return;
    const list=h("div",{class:"diff"},Object.entries(policyDraft).map(([k,v])=>k+": "+pol[k]+" → "+v).join("\n"));
    if(await confirmBox("Save "+n+" policy change"+(n>1?"s":"")+"?","Takes effect from the next weekly plan. Use Re-plan now to apply it this week.",list)){const r=await post("/site/policy",{changes:policyDraft},"setup-msg",60000);if(r.ok){pd.dataset.ver="";}}}},"Save policy");
