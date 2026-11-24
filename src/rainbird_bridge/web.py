@@ -6,7 +6,6 @@ automation's or the client's own CLI, so each keeps owning its state.
 """
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
 from importlib import resources
 import json
@@ -16,7 +15,7 @@ from urllib.parse import urlparse
 
 from aiohttp import web
 
-from .garden import Cached, run_cli, stamp, tail, weather_days
+from .garden import stamp, tail, weather_days
 from .guard import HostGuard, origin_matches_host
 from .model import MANUAL_MAX, ZONES, BridgeError
 
@@ -40,10 +39,8 @@ def build_app(bridge) -> web.Application:
     if cfg.site_url and urlparse(cfg.site_url).hostname:
         extra.append(urlparse(cfg.site_url).hostname)
     hosts = HostGuard(extra)
-    files = Cached()
+    files = bridge.files
     page = resources.files('rainbird_bridge').joinpath('page.html').read_bytes()
-    setup_lock = asyncio.Lock()  # one automation/clock CLI run at a time
-    running: dict[str, str | None] = {'action': None}
 
     @web.middleware
     async def protect(request: web.Request, handler):
@@ -95,7 +92,7 @@ def build_app(bridge) -> web.Application:
             'now': datetime.now(bridge.started_at.tzinfo).isoformat(timespec='seconds'),
             'health': bridge.health(), 'live': bridge.live,
             'schedules': bridge.cache.get('schedules'), 'seasonal': bridge.cache.get('seasonal'),
-            'clock': bridge.cache.get('clock'), 'wifi': bridge.cache.get('wifi'), 'busy': running['action'],
+            'clock': bridge.cache.get('clock'), 'wifi': bridge.cache.get('wifi'), 'busy': bridge.running,
             'automation': None if not state else {
                 'mode': state.get('mode'), 'paused_reason': state.get('paused_reason'),
                 'plan': {k: plan.get(k) for k in ('id', 'status', 'week', 'days', 'schedules', 'applied_at')} if plan else None,
@@ -191,23 +188,10 @@ def build_app(bridge) -> web.Application:
                      else 'not confirmed: ' + result.get('error', {}).get('message', '?'), result=result)
 
     async def setup(name: str, program, *args: str, timeout: float | None = None) -> web.Response:
-        if program is None:
-            return reply(False, 'not configured on this bridge', 404)
-        if setup_lock.locked():
-            return reply(False, f'busy: {running["action"]} is still running', 409)
-        async with setup_lock:
-            running['action'] = name
-            try:
-                kwargs = {'timeout': timeout} if timeout else {}
-                outcome = await run_cli(program, *args, **kwargs)
-            finally:
-                running['action'] = None
-        bridge.event('site', name, {'ok': outcome['ok'], 'outcome': 'done' if outcome['ok'] else 'failed'})
-        if name.startswith('clock'):
-            bridge.cache['clock'] = {'value': outcome.get('result'), 'at': datetime.now(bridge.started_at.tzinfo).isoformat(timespec='seconds')}
-        bridge.config_stale = True
-        bridge.refresh.set()
-        return web.json_response({'ok': outcome['ok'], 'message': name + (' done' if outcome['ok'] else ' failed'), **outcome})
+        outcome = await bridge.run_setup(name, program, *args, timeout=timeout)
+        status = outcome.pop('status', 200)
+        return web.json_response({'ok': outcome['ok'], 'message': name + (' done' if outcome['ok'] else ' failed'), **outcome},
+                                 status=status)
 
     async def automation_action(request: web.Request) -> web.Response:
         action = request.match_info['action']

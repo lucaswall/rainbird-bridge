@@ -30,7 +30,9 @@ import aiohttp
 from pyrainbird.async_client import create_controller
 
 from . import mqtt as ha_mqtt
+from . import summary
 from .config import Config, load_env
+from .garden import Cached, run_cli, weather_days
 from .engine import Engine, OwnedLock, SerializedController
 from .model import MODEL, TIMEZONE, ZONES, BridgeError
 
@@ -38,7 +40,7 @@ POLL_SECONDS = 60
 CONFIG_REFRESH_SECONDS = 1800
 HEARTBEAT_SECONDS = 600
 OFFLINE_AFTER_FAILURES = 3      # three missed polls (~3 min) before HA shows the entities unavailable
-RUN_MINUTES = 6                 # a sprinkler switched on in HA runs this long (HA's previous default)
+RUN_MINUTES = 6                 # default run for a zone switched on in HA (HA's previous default); HA can change it
 SNAPSHOTS_KEPT = 100
 EVENTS_KEPT = 200
 CONNECT_BACKOFF = [15, 30, 60, 120, 300]
@@ -93,8 +95,62 @@ class Bridge:
         self.events: deque[dict[str, Any]] = deque(maxlen=EVENTS_KEPT)
         self.refresh = asyncio.Event()
         self.config_stale = True
+        self.files = Cached()
+        self.setup_lock = asyncio.Lock()  # one automation/clock CLI run at a time, from the site or HA
+        self.running: str | None = None
+        self.settings = self._load_settings()
         self.mqtt = ha_mqtt.Publisher(cfg.mqtt_host, cfg.mqtt_port, cfg.mqtt_user, cfg.mqtt_password,
-                                      self.command, cfg.controller_mac, cfg.site_url)
+                                      self.command, cfg.controller_mac, cfg.site_url,
+                                      automation=cfg.automation_state is not None)
+
+    def _load_settings(self) -> dict[str, Any]:
+        try:
+            value = json.loads((self.cfg.state_dir / 'settings.json').read_text())
+        except (OSError, ValueError):
+            value = {}
+        minutes = value.get('run_minutes')
+        return {'run_minutes': minutes if type(minutes) is int and 1 <= minutes <= 60 else RUN_MINUTES}
+
+    def _save_settings(self) -> None:
+        self.cfg.state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        write_atomic(self.cfg.state_dir / 'settings.json', self.settings)
+
+    def publish_summary(self) -> None:
+        """Status, next watering, week and reasoning for HA; unchanged values are not re-sent."""
+        try:
+            payloads = summary.ha_payloads(
+                base=ha_mqtt.BASE, now=datetime.now(TZ), reachable=self.reachable, live=self.live,
+                schedules=(self.cache.get('schedules') or {}).get('value'),
+                automation=self.files.load(self.cfg.automation_state),
+                policy=self.files.load(self.cfg.automation_policy),
+                weather_days=weather_days(self.files.load(self.cfg.weather_cache)),
+                busy=self.running, run_minutes=self.settings['run_minutes'])
+        except Exception as exc:  # a malformed automation file must not stop the poller
+            log.warning('summary for HA not built: %s: %s', type(exc).__name__, exc)
+            return
+        for topic, value in payloads.items():
+            self.mqtt.publish(topic, value)
+
+    async def run_setup(self, name: str, program: Path | None, *args: str, timeout: float | None = None) -> dict[str, Any]:
+        """Run the automation's or the client's CLI once (site or HA); one at a time."""
+        if program is None:
+            return {'ok': False, 'rc': None, 'error': 'not configured on this bridge', 'status': 404}
+        if self.setup_lock.locked():
+            return {'ok': False, 'rc': None, 'error': f'busy: {self.running} is still running', 'status': 409}
+        async with self.setup_lock:
+            self.running = name
+            self.publish_summary()
+            try:
+                outcome = await run_cli(program, *args, **({'timeout': timeout} if timeout else {}))
+            finally:
+                self.running = None
+        self.event('setup', name, {'ok': outcome['ok'], 'outcome': 'done' if outcome['ok'] else 'failed'})
+        log.info('%s %s', name, 'done' if outcome['ok'] else 'failed: ' + str(outcome.get('error'))[-200:])
+        if name.startswith('clock'):
+            self.cache['clock'] = {'value': outcome.get('result'), 'at': datetime.now(TZ).isoformat(timespec='seconds')}
+        self.config_stale = True
+        self.refresh.set()
+        return outcome
 
     def guard(self) -> None:
         if not self.connected:
@@ -201,6 +257,7 @@ class Bridge:
                     if self.config_stale or not stale or (
                             datetime.now(TZ) - datetime.fromisoformat(stale)).total_seconds() > CONFIG_REFRESH_SECONDS:
                         await self.read_config()
+                    self.publish_summary()
                 except TimeoutError:
                     pass  # waited behind a long API transaction; the next poll reads fresh state
                 except Exception as exc:  # the controller did not answer this time
@@ -211,6 +268,7 @@ class Bridge:
                                     self.failures, type(exc).__name__)
                         self.event('controller', f'not answering ({type(exc).__name__}); HA entities unavailable')
                         self.mqtt.publish(ha_mqtt.CONTROLLER, 'offline')
+                    self.publish_summary()
             self.refresh.clear()
             try:
                 await asyncio.wait_for(self.refresh.wait(), POLL_SECONDS)
@@ -239,10 +297,34 @@ class Bridge:
     # --- Home Assistant commands -----------------------------------------------------------------
 
     async def command(self, kind: str, zone: int | None, payload: str) -> None:
+        cfg = self.cfg
         if kind == 'zone':
-            request = ({'action': 'start', 'zone': zone, 'minutes': RUN_MINUTES} if payload == 'ON'
+            request = ({'action': 'start', 'zone': zone, 'minutes': self.settings['run_minutes']} if payload == 'ON'
                        else {'action': 'stop_all'})
             result = await self.execute(request, 'home-assistant')
+        elif kind == 'run_minutes':
+            try:
+                minutes = int(float(payload))
+            except ValueError:
+                return
+            if 1 <= minutes <= 60:
+                self.settings['run_minutes'] = minutes
+                self._save_settings()
+                self.publish_summary()
+            return
+        elif kind == 'automation':
+            if payload == 'ON':
+                outcome = await self.run_setup('resume and re-plan', cfg.automation_cli, 'resume')
+            else:
+                outcome = await self.run_setup('pause', cfg.automation_cli, 'pause', '--reason', 'paused from Home Assistant')
+            self.publish_summary()
+            log.info('HA command automation %s -> %s', payload, 'done' if outcome['ok'] else outcome.get('error'))
+            return
+        elif kind == 'replan':
+            outcome = await self.run_setup('re-plan this week', cfg.automation_cli, 'weekly')
+            self.publish_summary()
+            log.info('HA command re-plan -> %s', 'done' if outcome['ok'] else outcome.get('error'))
+            return
         else:
             try:
                 days = int(float(payload))

@@ -36,7 +36,7 @@ def device(controller_mac: str) -> dict[str, Any]:
             'connections': [['mac', controller_mac]]}
 
 
-def discovery(controller_mac: str, site_url: str | None = None) -> list[tuple[str, dict[str, Any]]]:
+def discovery(controller_mac: str, site_url: str | None = None, automation: bool = False) -> list[tuple[str, dict[str, Any]]]:
     dev = device(controller_mac)
     if site_url:
         dev['configuration_url'] = site_url
@@ -58,6 +58,33 @@ def discovery(controller_mac: str, site_url: str | None = None) -> list[tuple[st
         'name': 'Rain sensor', 'unique_id': 'rainbird_garden_rain_sensor',
         'default_entity_id': 'binary_sensor.garden_sprinklers_rainsensor', 'device_class': 'moisture',
         'state_topic': BASE + '/rain_sensor/state', 'payload_on': 'ON', 'payload_off': 'OFF', **common}))
+    # What the dashboard shows beyond the switches; payloads come from summary.ha_payloads().
+    bridge_only = {'availability': [{'topic': AVAILABILITY}], 'device': dev}
+    def sensor(key, name, entity, icon, attributes=True, **extra):
+        docs.append((f'homeassistant/sensor/rainbird_garden_{key}/config', {
+            'name': name, 'unique_id': f'rainbird_garden_{key}', 'default_entity_id': entity, 'icon': icon,
+            'state_topic': f'{BASE}/{key}/state', **({'json_attributes_topic': f'{BASE}/{key}/attributes'} if attributes else {}),
+            **bridge_only, **extra}))
+    sensor('status', 'Status', 'sensor.garden_sprinklers_status', 'mdi:sprinkler-variant')
+    sensor('next', 'Next watering', 'sensor.garden_sprinklers_next_watering', 'mdi:clock-outline',
+           attributes=False, device_class='timestamp')
+    sensor('schedule', 'Schedule', 'sensor.garden_sprinklers_schedule', 'mdi:calendar-week')
+    docs.append(('homeassistant/number/rainbird_garden_run_minutes/config', {
+        'name': 'Run time', 'unique_id': 'rainbird_garden_run_minutes', 'default_entity_id': 'number.garden_sprinklers_run_minutes',
+        'icon': 'mdi:timer-outline', 'state_topic': BASE + '/run_minutes/state', 'command_topic': BASE + '/run_minutes/set',
+        'min': 1, 'max': 60, 'step': 1, 'mode': 'box', 'unit_of_measurement': 'min', 'entity_category': 'config', **bridge_only}))
+    if automation:
+        sensor('reason', 'Why this schedule', 'sensor.garden_sprinklers_plan_reason', 'mdi:head-lightbulb-outline')
+        sensor('lawn', 'Lawn water deficit', 'sensor.garden_sprinklers_lawn_water', 'mdi:water-percent',
+               unit_of_measurement='mm', state_class='measurement', suggested_display_precision=1)
+        sensor('rain_check', 'Rain check', 'sensor.garden_sprinklers_rain_check', 'mdi:weather-pouring')
+        docs.append(('homeassistant/switch/rainbird_garden_automation/config', {
+            'name': 'Automation', 'unique_id': 'rainbird_garden_automation', 'default_entity_id': 'switch.garden_sprinklers_automation',
+            'icon': 'mdi:robot-outline', 'state_topic': BASE + '/automation/state', 'command_topic': BASE + '/automation/set',
+            'json_attributes_topic': BASE + '/automation/attributes', 'payload_on': 'ON', 'payload_off': 'OFF', **bridge_only}))
+        docs.append(('homeassistant/button/rainbird_garden_replan/config', {
+            'name': 'Re-plan this week', 'unique_id': 'rainbird_garden_replan', 'default_entity_id': 'button.garden_sprinklers_replan',
+            'icon': 'mdi:calendar-refresh', 'command_topic': BASE + '/replan/press', 'payload_press': 'PRESS', **bridge_only}))
     return docs
 
 
@@ -65,10 +92,10 @@ class Publisher:
     """paho client on its own thread; commands are handed to the asyncio loop."""
 
     def __init__(self, host: str, port: int, user: str, password: str, on_command,
-                 controller_mac: str, site_url: str | None = None):
+                 controller_mac: str, site_url: str | None = None, automation: bool = False):
         self.host, self.port = host, port
         self.on_command = on_command
-        self.controller_mac, self.site_url = controller_mac, site_url
+        self.controller_mac, self.site_url, self.automation = controller_mac, site_url, automation
         self.loop: asyncio.AbstractEventLoop | None = None
         self.connected = False
         self.since: float | None = None
@@ -94,7 +121,9 @@ class Publisher:
         self.client.loop_stop()
 
     def publish(self, topic: str, value: str) -> None:
-        """Retained state; republished on every (re)connect."""
+        """Retained state; republished on every (re)connect, sent only when it changed."""
+        if self.retained.get(topic) == value:
+            return
         self.retained[topic] = value
         if self.connected:
             self.client.publish(topic, value, qos=1, retain=True)
@@ -106,12 +135,13 @@ class Publisher:
             return
         self.connected, self.last_reason = True, 'connected'
         self.since = time.time()
-        for topic, payload in discovery(self.controller_mac, self.site_url):
+        for topic, payload in discovery(self.controller_mac, self.site_url, self.automation):
             client.publish(topic, json.dumps(payload), qos=1, retain=True)
         client.publish(AVAILABILITY, 'online', qos=1, retain=True)
         for topic, value in self.retained.items():
             client.publish(topic, value, qos=1, retain=True)
-        client.subscribe([(zone_topic(z, 'set'), 1) for z in ZONES] + [(BASE + '/rain_delay/set', 1)])
+        client.subscribe([(zone_topic(z, 'set'), 1) for z in ZONES] + [(BASE + '/rain_delay/set', 1), (BASE + '/run_minutes/set', 1)]
+                         + ([(BASE + '/automation/set', 1), (BASE + '/replan/press', 1)] if self.automation else []))
         log.info('mqtt connected; discovery published')
 
     def _disconnected(self, client, userdata, flags, reason, properties) -> None:
@@ -125,8 +155,8 @@ class Publisher:
             return
         if parts[2] == 'zone':
             command = ('zone', int(parts[3]), payload)
-        elif parts[2] == 'rain_delay':
-            command = ('rain_delay', None, payload)
+        elif parts[2] in ('rain_delay', 'run_minutes', 'automation', 'replan'):
+            command = (parts[2], None, payload)
         else:
             return
         asyncio.run_coroutine_threadsafe(self.on_command(*command), self.loop)

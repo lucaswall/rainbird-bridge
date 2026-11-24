@@ -36,13 +36,19 @@ class FakePublisher:
 class PureTests(unittest.TestCase):
     def test_entity_ids_match_the_old_integration(self):
         docs = dict(ha_mqtt.discovery(MAC, 'http://bridge.example/'))
-        self.assertEqual({d['default_entity_id'] for d in docs.values()},
-                         {'switch.garden_back_sprinkler', 'switch.garden_front_sprinkler',
-                          'switch.garden_side_sprinkler', 'number.garden_sprinklers_rain_delay',
-                          'binary_sensor.garden_sprinklers_rainsensor'})
+        ids = {d['default_entity_id'] for d in docs.values()}
+        self.assertLessEqual({'switch.garden_back_sprinkler', 'switch.garden_front_sprinkler',
+                              'switch.garden_side_sprinkler', 'number.garden_sprinklers_rain_delay',
+                              'binary_sensor.garden_sprinklers_rainsensor'}, ids)
+        self.assertNotIn('switch.garden_sprinklers_automation', ids)
         for doc in docs.values():
-            self.assertEqual({a['topic'] for a in doc['availability']}, {ha_mqtt.AVAILABILITY, ha_mqtt.CONTROLLER})
             self.assertEqual(doc['device']['configuration_url'], 'http://bridge.example/')
+            if doc['default_entity_id'].startswith(('switch.garden_b', 'switch.garden_f', 'switch.garden_s', 'number.garden_sprinklers_rain')):
+                self.assertEqual({a['topic'] for a in doc['availability']}, {ha_mqtt.AVAILABILITY, ha_mqtt.CONTROLLER})
+        with_automation = {d['default_entity_id'] for d in dict(ha_mqtt.discovery(MAC, automation=True)).values()}
+        self.assertLessEqual({'switch.garden_sprinklers_automation', 'button.garden_sprinklers_replan',
+                              'sensor.garden_sprinklers_plan_reason', 'sensor.garden_sprinklers_lawn_water',
+                              'sensor.garden_sprinklers_rain_check'}, with_automation)
         self.assertNotIn('homeassistant/switch/rainbird_garden_zone4/config', docs)
 
     def test_load_env_and_config(self):
@@ -160,6 +166,17 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.raw.delay, 3)
         await self.bridge.command('rain_delay', None, 'abc')
         self.assertEqual(self.raw.delay, 3)
+
+    async def test_ha_run_length_and_automation_commands(self):
+        await self.bridge.command('run_minutes', None, '9')
+        self.assertEqual(self.bridge.settings['run_minutes'], 9)
+        self.assertEqual(service.Bridge(config()).settings['run_minutes'], 9)  # persisted
+        await self.bridge.command('zone', 1, 'ON')
+        self.assertIn(('start', 1, 9), self.raw.calls)
+        await self.bridge.command('run_minutes', None, '500')
+        self.assertEqual(self.bridge.settings['run_minutes'], 9)
+        outcome = await self.bridge.run_setup('pause', None, 'pause')
+        self.assertEqual(outcome['status'], 404)  # no automation configured on this bridge
 
     async def test_poll_publishes_and_goes_offline_after_repeated_failures(self):
         self.raw.active = {3}
