@@ -147,7 +147,7 @@ class Publisher:
 
     def _disconnected(self, client, userdata, flags, reason, properties) -> None:
         self.connected, self.last_reason, self.since = False, str(reason), time.time()
-        log.warning('mqtt disconnected: %s', reason)
+        (log.warning if reason.is_failure else log.info)('mqtt disconnected: %s', reason)  # our own stop is not a fault
 
     def _message(self, client, userdata, message) -> None:
         payload = message.payload.decode(errors='replace').strip()
