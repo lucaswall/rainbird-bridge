@@ -288,6 +288,9 @@ const localDate=d=>fmt(d,{year:"numeric",month:"2-digit",day:"2-digit"}).split("
 const ago=iso=>{if(!iso)return"never";const s=Math.max(0,(Date.now()-new Date(iso))/1000);if(s<90)return Math.round(s)+" s ago";if(s<5400)return Math.round(s/60)+" min ago";if(s<172800)return Math.round(s/3600)+" h ago";return Math.round(s/86400)+" days ago"};
 const span=ms=>{const m=Math.max(0,Math.round(ms/60000)),d=Math.floor(m/1440),hh=Math.floor(m%1440/60),mm=m%60;return(d?d+" d ":"")+(d||hh?hh+" h ":"")+mm+" min"};
 const mm=v=>v===null||v===undefined?"—":(Math.round(v*10)/10).toFixed(1)+" mm";
+// The planner projects past full dryness on purpose (that is how it measures stress); as a deficit,
+// anything beyond what the soil holds just means "dry".
+const short=(v,storage)=>v===null||v===undefined?"—":storage&&v>storage?"dry (needs "+mm(v-storage)+" more than the soil holds)":mm(v)+" short";
 const toMin=t=>{const[a,b]=t.split(":").map(Number);return a*60+b};
 const clockOf=m=>String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0");
 const weekday=dateStr=>new Date(dateStr+"T12:00:00Z").getUTCDay();
@@ -451,8 +454,8 @@ function renderWhy(){
   ["Water per watering day","≈ "+mm(plan.depth_mm_per_day)],
   chosen?["Projected stress",chosen.stress_mm+" mm·days over the trigger",chosen.stress_mm>0?"warn":"ok"]:null,
   chosen?["Wasted water",mm(chosen.waste_mm)]:null,
-  chosen?["Lawn at week end",mm(chosen.end_deficit_mm)+" short (dry case)"]:null,
-  chosen?["…if forecast rain comes",mm(chosen.wet_scenario_end_deficit_mm)+" short"]:null,
+  chosen?["Lawn at week end, no rain",short(chosen.end_deficit_mm,why&&why.storage_mm)]:null,
+  chosen?["…if forecast rain comes",short(chosen.wet_scenario_end_deficit_mm,why&&why.storage_mm)]:null,
   why&&why.last_watering?["Last watering",when(why.last_watering)]:null]);
  kids.push(facts);
  if(why&&why.current_schedule_problems&&why.current_schedule_problems.length)
@@ -461,9 +464,9 @@ function renderWhy(){
  if(why&&why.options){kids.push(h("h3",{},"Every schedule it could choose, best first"));
   const t=h("table",{},h("tr",{},h("th",{},"#"),h("th",{},"Schedule"),h("th",{class:"r"},"min/wk"),h("th",{class:"r"},"mm/day"),h("th",{class:"r"},"Stress"),h("th",{class:"r"},"Waste"),h("th",{class:"r"},"End")));
   why.options.forEach((o,i)=>t.append(h("tr",{class:o.id===plan.id?"chosen":null},h("td",{class:"num dim"},i+1),h("td",{},planName(o.days,o.cycles,o.duration),o.id===plan.id?h("span",{class:"ok"}," ✓"):null),
-   h("td",{class:"r num"},o.weekly_minutes),h("td",{class:"r num"},o.depth_mm_per_day),h("td",{class:"r num "+(o.stress_mm>0?"warn":"")},o.stress_mm),h("td",{class:"r num"},o.waste_mm),h("td",{class:"r num"},o.end_deficit_mm))));
+   h("td",{class:"r num"},o.weekly_minutes),h("td",{class:"r num"},o.depth_mm_per_day),h("td",{class:"r num "+(o.stress_mm>0?"warn":"")},o.stress_mm),h("td",{class:"r num"},o.waste_mm),h("td",{class:"r num"},why.storage_mm&&o.end_deficit_mm>why.storage_mm?"dry":o.end_deficit_mm))));
   kids.push(h("div",{class:"scroll"},t));
-  kids.push(h("p",{class:"note"},"Stress: how far and how long the lawn would sit past the watering trigger if no rain falls (mm × days). Waste: water beyond what the soil can hold. End: deficit after the week. The AI picks among these; the planner checked every one against the hard rules first."))}
+  kids.push(h("p",{class:"note"},"Stress: how far and how long the lawn would sit past the watering trigger if no rain falls (mm × days). Waste: water beyond what the soil can hold. End: mm short of full after the week, if no rain falls. The AI picks among these; the planner checked every one against the hard rules first."))}
  else kids.push(h("p",{class:"note"},"The forecast and the options behind a plan are recorded from the next weekly plan on. Re-plan in Setup to see them now."));
  body.replaceChildren(...kids)}
 function forecastChart(days,planDays){
