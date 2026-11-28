@@ -26,7 +26,7 @@ check corrects the controller clock through it.
 
 ## RULE 0 — SECRETS AND SITE VALUES NEVER ENTER THE TREE
 
-This repository is private; treat every commit as if it will be public one day. Never commit the
+This repository is public, history included; a pushed value cannot be recalled. Never commit the
 controller password, broker credentials, real IP addresses, MAC addresses, hostnames, or personal
 names. Site values live in `.env` (gitignored) and `local/` (gitignored). `.env.example` and the tests
 use documentation ranges only: IPs from 192.0.2.0/24, MACs from `00:00:5e:00:53:xx`. Run `make check`

@@ -51,3 +51,7 @@ design work that never touches the controller. `make help` lists the rest.
 
 The site has no login, like the other bridge pages on the LAN. Setup actions confirm first.
 Hand schedule edits are refused while the automation owns the schedule.
+
+## Licence
+
+MIT — see [`LICENSE`](LICENSE).
