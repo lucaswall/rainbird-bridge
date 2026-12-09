@@ -29,18 +29,22 @@ preview:  ## Serve the site against a fake controller and screenshot it into pre
 
 DEPLOY := $(HOME)/.local/lib/rainbird-bridge
 STATE  := $(HOME)/.local/state/rainbird-bridge
+ifndef DEPLOY_COMMIT
+DEPLOY_COMMIT := $(shell git rev-parse HEAD)
+endif
 
-deploy: lint test check  ## Ship origin/main to the deploy tree and restart. Never serves a working copy.
-	@test -d $(DEPLOY)/.git || { echo "no deploy tree — run 'make install-service' first"; exit 1; }
-	@git fetch --quiet origin
-	@git diff --quiet HEAD && [ "$$(git rev-parse HEAD)" = "$$(git rev-parse origin/main)" ] \
-	  || { echo "checkout is dirty or not at origin/main: the tests ran on something else"; exit 1; }
-	git -C $(DEPLOY) fetch --quiet origin
-	git -C $(DEPLOY) reset --hard --quiet origin/main
-	$(DEPLOY)/.venv/bin/pip install -q $(DEPLOY)
-	install -Dm644 deploy/rainbird-bridge.service $(HOME)/.config/systemd/user/rainbird-bridge.service
-	systemctl --user daemon-reload
-	deploy/restart-and-verify.sh $(STATE)
+deploy:  ## Test and fast-forward to the pinned origin/main commit; restart and verify.
+	@test -d "$(DEPLOY)/.git" || { echo "no deploy tree — run 'make install-service' first"; exit 1; }
+	@deploy/check-deploy-tree.sh . "$(DEPLOY_COMMIT)"
+	$(MAKE) lint test check
+	@deploy/check-deploy-tree.sh . "$(DEPLOY_COMMIT)"
+	@deploy/check-deploy-tree.sh "$(DEPLOY)" "$(DEPLOY_COMMIT)" --fast-forward
+	"$(DEPLOY)/.venv/bin/pip" install -q "$(DEPLOY)"
+	@if ! cmp -s "$(DEPLOY)/deploy/rainbird-bridge.service" "$(HOME)/.config/systemd/user/rainbird-bridge.service"; then \
+	  install -Dm644 "$(DEPLOY)/deploy/rainbird-bridge.service" "$(HOME)/.config/systemd/user/rainbird-bridge.service" && \
+	  systemctl --user daemon-reload; \
+	fi
+	"$(DEPLOY)/deploy/restart-and-verify.sh" "$(STATE)"
 	@echo "deployed $$(git -C $(DEPLOY) rev-parse --short HEAD) — service up and answering"
 
 install-service:  ## First-time setup: clone the deploy tree, install the unit, start it

@@ -13,6 +13,17 @@ from .lifecycle import MUTATIONS, TRANSACTION, Transaction
 from .model import (BridgeError, FREQUENCIES, MANUAL_MAX, MODEL,
                     TIMEZONE, ZONES, decode_zone, digest, integer, patch_schedule, zone_id)
 
+LOCK_WAIT_SECONDS = 15
+DEVICE_CALL_SECONDS = 40
+
+
+class LockAcquireTimeout(TimeoutError):
+    """The caller did not enter the controller lock."""
+
+
+class ControllerDeadlineExceeded(TimeoutError):
+    """The bridge's own in-lock controller call deadline expired."""
+
 
 class OwnedLock:
     """Task-reentrant lock shared by native coordinators and controller facade.
@@ -29,8 +40,11 @@ class OwnedLock:
     async def __aenter__(self):
         task = asyncio.current_task()
         if self.owner is not task:
-            async with asyncio.timeout(15):
-                await self.lock.acquire()
+            try:
+                async with asyncio.timeout(LOCK_WAIT_SECONDS):
+                    await self.lock.acquire()
+            except TimeoutError as exc:
+                raise LockAcquireTimeout from exc
             self.owner = task
         self.depth += 1
         return self
@@ -62,8 +76,14 @@ class SerializedController:
                         if tx.zone_guard:
                             tx.zone_guard()
                         tx.write_submitted = True
-                async with asyncio.timeout(40):
-                    return await method(*args, **kwargs)
+                deadline = asyncio.timeout(DEVICE_CALL_SECONDS)
+                try:
+                    async with deadline:
+                        return await method(*args, **kwargs)
+                except TimeoutError as exc:
+                    if deadline.expired():
+                        raise ControllerDeadlineExceeded from exc
+                    raise
         return call
 
 

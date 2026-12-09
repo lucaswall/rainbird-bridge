@@ -33,8 +33,9 @@ from . import mqtt as ha_mqtt
 from . import summary
 from .config import Config, load_env
 from .garden import Cached, run_cli, weather_days
-from .engine import Engine, OwnedLock, SerializedController
+from .engine import Engine, LockAcquireTimeout, OwnedLock, SerializedController
 from .model import MODEL, TIMEZONE, ZONES, BridgeError
+from .transport import passive_neighbor, transport_cause
 
 POLL_SECONDS = 60
 CONFIG_REFRESH_SECONDS = 1800
@@ -90,6 +91,7 @@ class Bridge:
         self.failures = 0
         self.polls = 0
         self.last_error: str | None = None
+        self.outage_cause: dict[str, str] | None = None
         self.live: dict[str, Any] = {}
         self.cache: dict[str, Any] = {}
         self.events: deque[dict[str, Any]] = deque(maxlen=EVENTS_KEPT)
@@ -207,8 +209,9 @@ class Bridge:
                 self.refresh.set()
             except Exception as exc:  # unreachable, wrong password, wrong device: keep retrying
                 delay = CONNECT_BACKOFF[min(attempt, len(CONNECT_BACKOFF) - 1)]
-                self.last_error = f'connect: {type(exc).__name__}'
-                log.warning('controller connect failed (%s); retrying in %ss', type(exc).__name__, delay)
+                cause = 'incompatible' if isinstance(exc, BridgeError) and exc.code == 'incompatible' else transport_cause(exc)['type']
+                self.last_error = f'connect: {cause}'
+                log.warning('controller connect failed (%s); retrying in %ss', cause, delay)
                 attempt += 1
                 await asyncio.sleep(delay)
 
@@ -234,46 +237,61 @@ class Bridge:
             pass
         self.config_stale = not result.get('ok')
 
-    async def poll(self) -> None:
+    async def poll_once(self) -> None:
         """Zone states, rain delay and rain sensor in one lock hold; publish what changed."""
+        try:
+            async with self.lock:
+                active = sorted((await self.controller.get_zone_states()).active_set)
+                delay = await self.controller.get_rain_delay()
+                sensor = await self.controller.get_rain_sensor_state()
+        except LockAcquireTimeout:
+            return  # no controller request started
+        except Exception as exc:
+            self.failures += 1
+            cause = transport_cause(exc)
+            self.last_error = f'poll: {cause["type"]}'
+            if self.failures == OFFLINE_AFTER_FAILURES:
+                self.outage_cause = cause
+                self.mqtt.publish(ha_mqtt.CONTROLLER, 'offline')
+                neighbor = await passive_neighbor(self.cfg.host, self.cfg.controller_mac)
+                log.warning('controller not answering (%d polls); cause=%s neighbor=%s; HA entities unavailable',
+                            self.failures, cause, neighbor)
+                self.event('controller', 'not answering; HA entities unavailable', {'cause': cause, 'neighbor': neighbor})
+            return
+
+        previous = self.live.get('active')
+        self.live = {'active': active, 'delay': delay, 'sensor': sensor,
+                     'at': datetime.now(TZ).isoformat(timespec='seconds')}
+        failed_polls = self.failures
+        self.failures, self.last_ok, self.last_error = 0, datetime.now(TZ), None
+        self.polls += 1
+        if previous is not None and previous != active:
+            self.event('controller', 'zones running: ' + (', '.join(ZONES[z] for z in active if z in ZONES) or 'none'))
+        for zone in ZONES:
+            self.mqtt.publish(ha_mqtt.zone_topic(zone, 'state'), 'ON' if zone in active else 'OFF')
+        self.mqtt.publish(ha_mqtt.BASE + '/rain_delay/state', str(delay))
+        self.mqtt.publish(ha_mqtt.BASE + '/rain_sensor/state', 'ON' if sensor else 'OFF')
+        self.mqtt.publish(ha_mqtt.CONTROLLER, 'online')
+        if failed_polls >= OFFLINE_AFTER_FAILURES:
+            neighbor = await passive_neighbor(self.cfg.host, self.cfg.controller_mac)
+            log.info('controller answering again after %d failed polls; preceding_cause=%s neighbor=%s',
+                     failed_polls, self.outage_cause, neighbor)
+            self.event('controller', f'answering again after {failed_polls} failed polls',
+                       {'cause': self.outage_cause, 'neighbor': neighbor})
+            self.outage_cause = None
+        stale = self.cache.get('schedules', {}).get('at')
+        if self.config_stale or not stale or (
+                datetime.now(TZ) - datetime.fromisoformat(stale)).total_seconds() > CONFIG_REFRESH_SECONDS:
+            await self.read_config()
+
+    async def poll(self) -> None:
         while True:
             if self.connected:
                 try:
-                    async with self.lock:
-                        active = sorted((await self.controller.get_zone_states()).active_set)
-                        delay = await self.controller.get_rain_delay()
-                        sensor = await self.controller.get_rain_sensor_state()
-                    previous = self.live.get('active')
-                    self.live = {'active': active, 'delay': delay, 'sensor': sensor,
-                                 'at': datetime.now(TZ).isoformat(timespec='seconds')}
-                    if previous is not None and previous != active:
-                        self.event('controller', 'zones running: ' + (', '.join(ZONES[z] for z in active if z in ZONES) or 'none'))
-                    for zone in ZONES:
-                        self.mqtt.publish(ha_mqtt.zone_topic(zone, 'state'), 'ON' if zone in active else 'OFF')
-                    self.mqtt.publish(ha_mqtt.BASE + '/rain_delay/state', str(delay))
-                    self.mqtt.publish(ha_mqtt.BASE + '/rain_sensor/state', 'ON' if sensor else 'OFF')
-                    self.mqtt.publish(ha_mqtt.CONTROLLER, 'online')
-                    if self.failures >= OFFLINE_AFTER_FAILURES:
-                        log.info('controller answering again after %d failed polls', self.failures)
-                        self.event('controller', f'answering again after {self.failures} failed polls')
-                    self.failures, self.last_ok, self.last_error = 0, datetime.now(TZ), None
-                    self.polls += 1
-                    stale = self.cache.get('schedules', {}).get('at')
-                    if self.config_stale or not stale or (
-                            datetime.now(TZ) - datetime.fromisoformat(stale)).total_seconds() > CONFIG_REFRESH_SECONDS:
-                        await self.read_config()
+                    await self.poll_once()
                     self.publish_summary()
-                except TimeoutError:
-                    pass  # waited behind a long API transaction; the next poll reads fresh state
-                except Exception as exc:  # the controller did not answer this time
-                    self.failures += 1
-                    self.last_error = f'poll: {type(exc).__name__}'
-                    if self.failures == OFFLINE_AFTER_FAILURES:
-                        log.warning('controller not answering (%d polls, %s); HA entities unavailable',
-                                    self.failures, type(exc).__name__)
-                        self.event('controller', f'not answering ({type(exc).__name__}); HA entities unavailable')
-                        self.mqtt.publish(ha_mqtt.CONTROLLER, 'offline')
-                    self.publish_summary()
+                except Exception as exc:
+                    log.warning('poll bookkeeping failed (%s)', transport_cause(exc)['type'])
             self.refresh.clear()
             try:
                 await asyncio.wait_for(self.refresh.wait(), POLL_SECONDS)

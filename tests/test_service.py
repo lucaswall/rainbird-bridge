@@ -1,15 +1,18 @@
 """Service and site tests: fake controller and MQTT publisher; no broker, controller or credentials."""
 import asyncio
+import errno
 import json
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from aiohttp.test_utils import TestClient, TestServer
+from pyrainbird.exceptions import RainbirdConnectionError
 
 import test_engine as base
 from rainbird_bridge import guard
+from rainbird_bridge import engine
 from rainbird_bridge import mqtt as ha_mqtt
 from rainbird_bridge import service
 from rainbird_bridge.config import Config, load_env
@@ -196,6 +199,61 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         self.assertEqual(published[ha_mqtt.CONTROLLER], 'offline')
         self.assertFalse(self.bridge.health()['controller']['reachable'])
+
+    async def test_lock_contention_does_not_count_as_controller_failure(self):
+        await self.bridge.lock.lock.acquire()
+        try:
+            with patch.object(engine, 'LOCK_WAIT_SECONDS', 0):
+                await self.bridge.poll_once()
+        finally:
+            self.bridge.lock.lock.release()
+        self.assertEqual(self.bridge.failures, 0)
+        self.assertEqual(self.raw.calls, [])
+        self.assertIsNone(self.bridge.last_error)
+
+    async def test_controller_deadline_and_bare_device_timeout_count(self):
+        async def slow():
+            await asyncio.sleep(10)
+
+        self.raw.get_zone_states = slow
+        with patch.object(engine, 'DEVICE_CALL_SECONDS', 0):
+            await self.bridge.poll_once()
+        self.assertEqual((self.bridge.failures, self.bridge.last_error), (1, 'poll: ControllerDeadlineExceeded'))
+
+        async def upstream_timeout():
+            raise TimeoutError('private diagnostic detail')
+
+        self.raw.get_zone_states = upstream_timeout
+        await self.bridge.poll_once()
+        self.assertEqual((self.bridge.failures, self.bridge.last_error), (2, 'poll: TimeoutError'))
+
+    async def test_transport_outage_and_recovery_capture_only_redacted_evidence(self):
+        read = self.raw.get_zone_states
+
+        async def broken():
+            try:
+                raise OSError(errno.EHOSTUNREACH, 'private diagnostic detail', 'https://private.invalid')
+            except OSError as exc:
+                raise RainbirdConnectionError('another private detail') from exc
+
+        self.raw.get_zone_states = broken
+        neighbor = AsyncMock(side_effect=['unresolved', 'expected_mac_match'])
+        with patch.object(service, 'passive_neighbor', neighbor), self.assertLogs(service.log, 'INFO') as logs:
+            for _ in range(service.OFFLINE_AFTER_FAILURES + 1):
+                await self.bridge.poll_once()
+            self.assertFalse(self.bridge.reachable)
+            self.assertEqual(self.bridge.mqtt.published[ha_mqtt.CONTROLLER], 'offline')
+            self.raw.get_zone_states = read
+            await self.bridge.poll_once()
+        self.assertEqual(neighbor.await_count, 2)
+        self.assertEqual(self.bridge.mqtt.published[ha_mqtt.CONTROLLER], 'online')
+        self.assertTrue(self.bridge.reachable)
+        self.assertIsNone(self.bridge.outage_cause)
+        evidence = '\n'.join(logs.output) + json.dumps(list(self.bridge.events))
+        for expected in ['RainbirdConnectionError', 'EHOSTUNREACH', 'unresolved', 'expected_mac_match']:
+            self.assertIn(expected, evidence)
+        for forbidden in ['private', self.bridge.cfg.host, self.bridge.cfg.controller_mac]:
+            self.assertNotIn(forbidden, evidence)
 
     async def test_unconnected_controller_is_unavailable_not_a_crash(self):
         bridge = service.Bridge(config())
